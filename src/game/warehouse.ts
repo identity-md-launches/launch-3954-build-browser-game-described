@@ -7,6 +7,8 @@ import { BELT_END, BELT_HALF, SPAWN_Z } from './tuning';
 import { beltTexture, boxTexture, concreteTexture, grainTexture, hazardTexture, signTexture, type SignFace } from './textures';
 
 export interface Warehouse {
+  /** The belt has gone up a step: its arrows light and the glow runs down towards the player. */
+  surge(strength: number): void;
   /** Moves the belt and the signs by that distance. alarm is 0 to 1. */
   update(moved: number, dt: number, alarm: number): void;
 }
@@ -80,9 +82,10 @@ export function buildWarehouse(kit: Kit, scene: THREE.Scene): Warehouse {
   // ---- the belt ------------------------------------------------------------
   const beltMap = beltTexture(kit);
   beltMap.repeat.set(1, BELT_LENGTH / TILE);
+  const beltMaterial = new THREE.MeshStandardMaterial({ map: beltMap, roughness: 0.8, bumpMap: grain, bumpScale: 0.8, emissive: 0xffc400, emissiveMap: beltMap, emissiveIntensity: 0 });
   const belt = new THREE.Mesh(
     new THREE.PlaneGeometry(BELT_HALF * 2, BELT_LENGTH).rotateX(-Math.PI / 2),
-    new THREE.MeshStandardMaterial({ map: beltMap, roughness: 0.8, bumpMap: grain, bumpScale: 0.8 }),
+    beltMaterial,
   );
   belt.position.set(0, 0, (BELT_END + FAR) / 2);
   belt.receiveShadow = true;
@@ -189,10 +192,12 @@ export function buildWarehouse(kit: Kit, scene: THREE.Scene): Warehouse {
     scene.add(group);
   }
 
+  let surging = 0;
+  let surgeSize = 1;
+
   // ---- the warning lamps ---------------------------------------------------
   const lampMaterial = new THREE.MeshStandardMaterial({ color: 0x5a1512, emissive: 0xff2a1a, emissiveIntensity: 0, roughness: 0.35, bumpMap: grain, bumpScale: 0.1 });
   const lampLight = new THREE.PointLight(0xff3a24, 0, 16, 1.6);
-  lampLight.position.set(0, 3.2, 0.5);
   scene.add(lampLight);
   for (const way of [-1, 1]) {
     const post = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.07, 1.5, 10), steel);
@@ -205,7 +210,10 @@ export function buildWarehouse(kit: Kit, scene: THREE.Scene): Warehouse {
 
   let blink = 0;
   return {
+    surge(strength) { surging = 1; surgeSize = strength; },
     update(moved, dt, alarm) {
+      surging = Math.max(0, surging - dt * 1.5);
+      beltMaterial.emissiveIntensity = surging * surgeSize * (kit.reducedMotion ? 0.5 : 1.5);
       beltMap.offset.y = (beltMap.offset.y + moved / TILE) % 1;
       roller.rotation.x += moved / 0.3;
       for (const sign of signs) {
@@ -216,7 +224,16 @@ export function buildWarehouse(kit: Kit, scene: THREE.Scene): Warehouse {
       blink += dt * (kit.reducedMotion ? 0 : 13);
       const lit = alarm > 0 ? alarm * (kit.reducedMotion ? 0.8 : 0.55 + 0.45 * Math.sin(blink)) : 0;
       lampMaterial.emissiveIntensity = lit * 3.2;
-      lampLight.intensity = lit * 34;
+      // One lamp does both: red over the line in a jam, or yellow running down the belt when it speeds up.
+      if (lit > 0 || surging === 0) {
+        lampLight.color.setHex(0xff3a24);
+        lampLight.position.set(0, 3.2, 0.5);
+        lampLight.intensity = lit * 34;
+      } else {
+        lampLight.color.setHex(0xffd23a);
+        lampLight.position.set(0, 1.6, -30 * surging);
+        lampLight.intensity = kit.reducedMotion ? 0 : Math.sin(surging * Math.PI) * 40 * surgeSize;
+      }
     },
   };
 }

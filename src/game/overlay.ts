@@ -13,7 +13,11 @@ const RED = '#c4281b';
 const LATER = '#8b877f';
 const FACE = 'system-ui, -apple-system, Segoe UI, sans-serif';
 
-interface Rising { text: string; at: THREE.Vector3; age: number }
+/** good: something gained. late: gained from the orange. bad: something lost. */
+export type Mood = 'good' | 'late' | 'bad';
+interface Rising { text: string; at: THREE.Vector3; age: number; mood: Mood; life: number }
+const MOODS: Record<Mood, string> = { good: '#ffdb00', late: '#ffa04d', bad: '#ff9d90' };
+const WORD_ROW = 31;
 /** stacked: the lamps stand under the parts instead of beside them. */
 interface Box { x: number; y: number; w: number; h: number; stacked: boolean }
 
@@ -21,7 +25,7 @@ export class Overlay {
   private rising: Rising[] = [];
   private readonly spot = new THREE.Vector3();
 
-  rise(text: string, at: THREE.Vector3): void { this.rising.push({ text, at: at.clone(), age: 0 }); }
+  rise(text: string, at: THREE.Vector3, mood: Mood = 'good', life = 1.1): void { this.rising.push({ text, at: at.clone(), age: 0, mood, life }); }
 
   clear(canvas: HTMLCanvasElement): void {
     this.rising = [];
@@ -143,23 +147,31 @@ export class Overlay {
 
   private words(ctx: CanvasRenderingContext2D, layout: HudLayout, camera: THREE.PerspectiveCamera, card: Box, dt: number): void {
     const { free, width, height } = layout;
-    this.rising = this.rising.filter((one) => one.age < 1.1);
+    this.rising = this.rising.filter((one) => one.age < one.life);
     ctx.font = `800 26px ${FACE}`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.lineJoin = 'round';
-    for (const one of this.rising) {
+    // Newest first: a word keeps its place, and an older one it would touch is pushed up out of the way.
+    const placed: Array<{ left: number; right: number; y: number }> = [];
+    for (let i = this.rising.length - 1; i >= 0; i -= 1) {
+      const one = this.rising[i];
       one.age += dt;
       this.spot.copy(one.at).project(camera);
       const half = ctx.measureText(one.text).width / 2 + 10;
       const x = Math.max(free.left + half, Math.min(free.right - half, (this.spot.x * 0.5 + 0.5) * width));
-      const top = Math.max(free.top, card.y + card.h) + 22;
-      const y = Math.max(top, Math.min(free.bottom - 20, (0.5 - this.spot.y * 0.5) * height - one.age * 46));
-      ctx.globalAlpha = Math.max(0, Math.min(1, (1.1 - one.age) * 3));
+      // A short view keeps the card in the corner, and the words beside it.
+      const beside = x - half > card.x + card.w || x + half < card.x;
+      const top = (beside ? free.top : Math.max(free.top, card.y + card.h)) + 22;
+      let y = Math.max(top, Math.min(free.bottom - 20, (0.5 - this.spot.y * 0.5) * height - one.age * 46));
+      for (const other of placed) if (x - half < other.right && x + half > other.left && Math.abs(y - other.y) < WORD_ROW) y = other.y - WORD_ROW;
+      if (y < top - 0.5) continue;
+      placed.push({ left: x - half, right: x + half, y });
+      ctx.globalAlpha = Math.max(0, Math.min(1, (one.life - one.age) * 3));
       ctx.lineWidth = 6;
       ctx.strokeStyle = 'rgba(12, 24, 38, 0.85)';
       ctx.strokeText(one.text, x, y);
-      ctx.fillStyle = YELLOW;
+      ctx.fillStyle = MOODS[one.mood];
       ctx.fillText(one.text, x, y);
     }
     ctx.globalAlpha = 1;

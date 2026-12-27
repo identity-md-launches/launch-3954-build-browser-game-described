@@ -4,16 +4,19 @@
 // the right side of the hall.
 import * as THREE from 'three';
 import type { Kit } from '../platform/kit/types';
-import { grainTexture } from './textures';
+import { grainTexture, stripeTexture } from './textures';
 import { BACK, SHELF, SIDE, type Parts } from './parts';
-import { PLAN, TROLLEY_Z, laneX, reachFor } from './tuning';
+import { LATE_FROM, PLAN, TROLLEY_Z, laneX } from './tuning';
 
 interface Slot { at: THREE.Vector3; turn: THREE.Quaternion }
 interface Piece { group: THREE.Group; from: THREE.Vector3; fromTurn: THREE.Quaternion; t: number }
 interface Case { root: THREE.Group; pieces: Piece[] }
 interface Leaving { made: Case; t: number; from: THREE.Vector3; to: THREE.Vector3 }
 
-export interface TrolleyState { lane: number; step: number; speed: number; inReach: boolean; stopped: boolean }
+/** aim: what the frame is over. 'late' is a part in the orange, where a grab adds to the streak. */
+export type Aim = 'nothing' | 'part' | 'late';
+/** heat: 0 to 1, how far the worth of a bookcase has been raised. */
+export interface TrolleyState { lane: number; step: number; reach: number; aim: Aim; heat: number; stopped: boolean }
 
 export interface Trolley {
   readonly position: THREE.Vector3;
@@ -25,6 +28,8 @@ export interface Trolley {
   /** The frame comes down, whether or not it takes anything. */
   snatch(): void;
   jolt(): void;
+  /** Pushed against the edge of the belt. */
+  bump(way: number): void;
   update(dt: number, state: TrolleyState): void;
 }
 
@@ -96,6 +101,23 @@ export function createTrolley(kit: Kit, scene: THREE.Scene, parts: Parts): Troll
   const band = new THREE.Mesh(new THREE.PlaneGeometry(6.4, 2).rotateX(-Math.PI / 2), bandMaterial);
   band.position.y = 0.012;
   scene.add(band);
+  // The late part of the window, in orange bars: a grab in here is worth more.
+  const lateMap = stripeTexture(kit, '#ff7a1a', '#7a2a00');
+  lateMap.repeat.set(9, 1);
+  const lateMaterial = new THREE.MeshStandardMaterial({ map: lateMap, emissive: 0xff5a00, emissiveIntensity: 0.35, transparent: true, opacity: 0.6, depthWrite: false, roughness: 0.85 });
+  const lateBand = new THREE.Mesh(new THREE.PlaneGeometry(6.4, 1).rotateX(-Math.PI / 2), lateMaterial);
+  lateBand.position.y = 0.014;
+  scene.add(lateBand);
+  // The lane the trolley stands in, lit up the belt.
+  const beam = new THREE.PlaneGeometry(1.94, 13).rotateX(-Math.PI / 2).translate(0, 0, -6.5);
+  const beamColours: number[] = [];
+  const beamPlace = beam.getAttribute('position');
+  for (let i = 0; i < beamPlace.count; i += 1) { const k = 1 + beamPlace.getZ(i) / 13; beamColours.push(k, k, k); }
+  beam.setAttribute('color', new THREE.Float32BufferAttribute(beamColours, 3));
+  const laneMaterial = new THREE.MeshBasicMaterial({ color: 0x3f7fc0, vertexColors: true, transparent: true, opacity: 0.3, blending: THREE.AdditiveBlending, depthWrite: false });
+  const laneGlow = new THREE.Mesh(beam, laneMaterial);
+  laneGlow.position.y = 0.01;
+  scene.add(laneGlow);
   const line = new THREE.Mesh(new THREE.PlaneGeometry(6.4, 0.1).rotateX(-Math.PI / 2), new THREE.MeshStandardMaterial({ color: 0xffdb00, emissive: 0xffdb00, emissiveIntensity: 0.7, roughness: 0.8 }));
   line.position.y = 0.016;
   scene.add(line);
@@ -171,6 +193,13 @@ export function createTrolley(kit: Kit, scene: THREE.Scene, parts: Parts): Troll
   let clock = 0;
   let snatching = 0;
   let shaken = 0;
+  let bumped = 0;
+  let lit = 0;
+  let lastLane = 1;
+  const warm = new THREE.Color(0xffc800);
+  const hot = new THREE.Color(0xff4a00);
+  const paintWarm = new THREE.Color(0xffdb00);
+  const paintHot = new THREE.Color(0xff5a08);
   let lean = 0;
   const scratch = new THREE.Vector3();
   layOut();
@@ -183,6 +212,8 @@ export function createTrolley(kit: Kit, scene: THREE.Scene, parts: Parts): Troll
       current = 0;
       snatching = 0;
       shaken = 0;
+      bumped = 0;
+      lastLane = 1;
       for (const made of pool) made.root.visible = false;
       root.position.x = laneX(1);
       layOut();
@@ -210,9 +241,13 @@ export function createTrolley(kit: Kit, scene: THREE.Scene, parts: Parts): Troll
     },
     snatch() { snatching = 1; },
     jolt() { shaken = 1; },
+    bump(way) { bumped = way; },
     update(dt, state) {
       clock += dt;
-      const goal = laneX(state.lane);
+      bumped *= Math.max(0, 1 - dt * 12);
+      const goal = laneX(state.lane) + bumped * 0.3;
+      if (state.lane !== lastLane) { lastLane = state.lane; lit = 1; }
+      lit = Math.max(0, lit - dt * 4);
       const before = root.position.x;
       root.position.x += (goal - before) * (1 - Math.exp(-dt * 22));
       const speed = (root.position.x - before) / Math.max(dt, 0.001);
@@ -226,9 +261,21 @@ export function createTrolley(kit: Kit, scene: THREE.Scene, parts: Parts): Troll
       const drop = snatching > 0.75 ? (1 - snatching) * 4 : snatching / 0.75;
       frame.position.y = HOVER - drop * 0.5;
       frame.rotation.z = shaken * Math.sin(clock * 50) * (kit.reducedMotion ? 0 : 0.06);
-      frameMaterial.emissiveIntensity = state.inReach && !state.stopped ? 1.5 : 0.35;
-      bandMaterial.opacity = state.inReach && !state.stopped ? 0.36 : 0.18;
-      band.scale.z = reachFor(state.speed);
+      const over = state.aim !== 'nothing' && !state.stopped;
+      const late = state.aim === 'late' && !state.stopped;
+      frameMaterial.emissive.copy(late ? hot : warm);
+      frameMaterial.color.copy(late ? paintHot : paintWarm);
+      frameMaterial.emissiveIntensity = late ? 1.3 : over ? 1.1 : 0.35 + state.heat * 0.35;
+      // The frame swells in the orange as well as changing colour.
+      frame.scale.setScalar(late ? 1.06 : 1);
+      bandMaterial.opacity = over ? 0.34 : 0.18;
+      band.scale.z = state.reach;
+      lateMaterial.opacity = late ? 0.95 : 0.55;
+      lateMaterial.emissiveIntensity = late ? 1.1 : 0.3 + state.heat * 0.3;
+      lateBand.scale.z = state.reach * (1 - LATE_FROM);
+      lateBand.position.z = (state.reach * (1 + LATE_FROM)) / 2;
+      laneGlow.position.x = root.position.x;
+      laneMaterial.opacity = state.stopped ? 0.08 : 0.3 + lit * 0.5;
       for (const one of arms) one.rotation.x = 1.15 + drop * 0.75 - shaken * 1.9;
       torso.rotation.x = -0.12 - drop * 0.22 + shaken * 0.2;
       torso.position.y = 0.88 + (state.stopped ? 0 : Math.abs(Math.sin(clock * 7)) * 0.03);

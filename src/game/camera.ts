@@ -10,12 +10,17 @@ const mix = (a: number, b: number, t: number): number => a + (b - a) * t;
 export class CameraRig {
   readonly camera = new THREE.PerspectiveCamera(42, 16 / 9, 0.1, 160);
   private readonly rest = new THREE.Vector3();
+  private readonly ahead = new THREE.Vector3(0, 0, -1);
   private readonly across = new THREE.Vector3(1, 0, 0);
   private shake = 0;
+  private push = 0;
   private aside = 0;
   private room = 0;
 
   jolt(amount: number): void { this.shake = Math.max(this.shake, amount); }
+
+  /** Leans in for a moment, for something good. */
+  kick(amount: number): void { this.push = Math.max(this.push, amount); }
 
   /** Work out where the camera stands for this view. */
   fit(layout: HudLayout): void {
@@ -34,6 +39,7 @@ export class CameraRig {
     // The near edge of the trolley sits just above the lowest row of the free part of the view.
     const low = 1 - (2 * Math.min(height, free.bottom - 6)) / Math.max(1, height);
     this.rest.set(0, 0, TROLLEY_Z + 1.35).addScaledVector(forward, -away).addScaledVector(up, -low * away * tall);
+    this.ahead.copy(forward);
     this.camera.fov = fov;
     this.camera.aspect = aspect;
     this.camera.updateProjectionMatrix();
@@ -46,6 +52,10 @@ export class CameraRig {
     const goal = beside ? -this.room : 0;
     this.aside = snap ? goal : this.aside + (goal - this.aside) * (1 - Math.exp(-dt * 6));
     this.camera.position.copy(this.rest).addScaledVector(this.across, this.aside);
+    if (this.push > 0.002) {
+      this.camera.position.addScaledVector(this.ahead, this.push);
+      this.push *= Math.max(0, 1 - dt * 8);
+    }
     if (this.shake > 0.002) {
       this.camera.position.x += (Math.random() - 0.5) * this.shake;
       this.camera.position.y += (Math.random() - 0.5) * this.shake;

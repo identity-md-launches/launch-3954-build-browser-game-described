@@ -1,15 +1,15 @@
 // The things that ride the belt, each told apart by its outline first and its
 // colour second: a long birch side panel, a short white shelf laid across, a
 // wide dark back panel with fold lines, a deep cardboard box, a glass door the
-// size of a side panel, and a meatball.
+// size of a side panel, a meatball, and a low sign that hangs in one lane.
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import type { Kit } from '../platform/kit/types';
 import type { Need, PartKind } from './tuning';
-import { boxTexture, grainTexture, woodTexture } from './textures';
+import { boxTexture, grainTexture, lowSignTexture, stripeTexture, woodTexture } from './textures';
 
-export type RiderKind = PartKind | 'meatball';
+export type RiderKind = PartKind | 'meatball' | 'sign';
 
 /** Width, thickness and length of the three parts as they lie on the belt. */
 export const SIDE = { w: 0.5, t: 0.1, l: 2.3 };
@@ -48,6 +48,10 @@ export function createParts(kit: Kit): Parts {
   const glass = new THREE.MeshStandardMaterial({ color: 0x9fdcf0, roughness: 0.08, metalness: 0.3, transparent: true, opacity: 0.62, bumpMap: grain, bumpScale: 0.05 });
   const meat = standard(null, 0x7d4120, 0.62, 5);
   const gravy = standard(null, 0x4a2210, 0.2, 1);
+  const lowFace = new THREE.MeshStandardMaterial({ map: lowSignTexture(kit), roughness: 0.45, bumpMap: grain, bumpScale: 0.2, emissive: 0xff4a1a, emissiveIntensity: 0.12 });
+  const danger = new THREE.MeshStandardMaterial({
+    map: stripeTexture(kit, '#ff3b1f', '#5c0d05'), color: 0xffffff, emissive: 0xff2a10, emissiveIntensity: 0.35, roughness: 0.8, transparent: true, opacity: 0.72, depthWrite: false,
+  });
 
   const holes = (): THREE.BufferGeometry => {
     const list: THREE.BufferGeometry[] = [];
@@ -57,7 +61,7 @@ export function createParts(kit: Kit): Parts {
   const shapes: Record<RiderKind, Array<[THREE.BufferGeometry, THREE.Material]>> = {
     side: [
       [new RoundedBoxGeometry(SIDE.w, SIDE.t, SIDE.l, 2, 0.02), birch],
-      [holes(), dark],
+      [merged([holes(), box(SIDE.w + 0.01, 0.012, 0.05, 0, SIDE.t / 2 + 0.004)]), dark],
     ],
     shelf: [
       [new RoundedBoxGeometry(SHELF.w, SHELF.t, SHELF.l, 2, 0.02), white],
@@ -65,7 +69,7 @@ export function createParts(kit: Kit): Parts {
     ],
     back: [
       [new THREE.BoxGeometry(BACK.w, BACK.t, BACK.l), walnut],
-      [merged([box(0.03, 0.01, BACK.l, -BACK.w / 6, BACK.t / 2 + 0.004), box(0.03, 0.01, BACK.l, BACK.w / 6, BACK.t / 2 + 0.004)]), white],
+      [merged([box(0.03, 0.01, BACK.l, -BACK.w / 6, BACK.t / 2 + 0.004), box(0.03, 0.01, BACK.l, BACK.w / 6, BACK.t / 2 + 0.004), box(BACK.w, 0.012, 0.05, 0, BACK.t / 2 + 0.004)]), white],
     ],
     box: [
       [new THREE.BoxGeometry(1.5, 0.42, 1.9), kraft],
@@ -80,6 +84,12 @@ export function createParts(kit: Kit): Parts {
       [new THREE.IcosahedronGeometry(0.5, 4), meat],
       [new THREE.SphereGeometry(0.506, 20, 8, 0, Math.PI * 2, 0, 0.95), gravy],
     ],
+    // The board and its rods lift clear once past the line. The last piece is the warning painted under it.
+    sign: [
+      [new THREE.BoxGeometry(1.62, 0.92, 0.1).translate(0, 0.78, 0), lowFace],
+      [merged([box(0.05, 7, 0.05, -0.6, 4.7), box(0.05, 7, 0.05, 0.6, 4.7), box(1.7, 0.08, 0.16, 0, 1.27), box(1.7, 0.08, 0.16, 0, 0.29)]), frame],
+      [new THREE.PlaneGeometry(1.9, 1.5).rotateX(-Math.PI / 2).translate(0, 0.02, 0), danger],
+    ],
   };
 
   const ghostMaterial = new THREE.MeshStandardMaterial({
@@ -92,7 +102,7 @@ export function createParts(kit: Kit): Parts {
       const group = new THREE.Group();
       for (const [geometry, material] of shapes[kind]) {
         const mesh = new THREE.Mesh(geometry, material);
-        mesh.castShadow = material !== glass;
+        mesh.castShadow = material !== glass && material !== danger;
         mesh.receiveShadow = true;
         group.add(mesh);
       }
@@ -103,4 +113,4 @@ export function createParts(kit: Kit): Parts {
 }
 
 /** How high the middle of a part sits when it lies on the belt. */
-export const LIE: Record<RiderKind, number> = { side: 0.06, shelf: 0.06, back: 0.045, box: 0.22, door: 0.07, meatball: 0.5 };
+export const LIE: Record<RiderKind, number> = { side: 0.06, shelf: 0.06, back: 0.045, box: 0.22, door: 0.07, meatball: 0.5, sign: 0 };

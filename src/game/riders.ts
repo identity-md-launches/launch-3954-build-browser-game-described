@@ -4,7 +4,7 @@ import * as THREE from 'three';
 import type { Kit } from '../platform/kit/types';
 import type { Rider } from './sim';
 import { LIE, type Parts, type RiderKind } from './parts';
-import { BELT_END, SPAWN_Z, laneX } from './tuning';
+import { BELT_END, SIGN_HIT, SPAWN_Z, laneX } from './tuning';
 
 interface Loose { kind: RiderKind; group: THREE.Group; speed: THREE.Vector3; spin: THREE.Vector3; age: number }
 
@@ -37,6 +37,17 @@ export class RiderView {
         const hop = Math.abs(Math.sin(this.rolled * 0.9)) * 0.45;
         group.position.set(laneX(rider.lane) + Math.sin(this.rolled * 0.5) * 0.14, LIE.meatball + hop + drop - fall, rider.z);
         group.rotation.set(this.rolled * 1.6, 0, 0);
+      } else if (rider.kind === 'sign') {
+        // Let down from the roof as it comes in, and hoisted clear of the trolley once it is past the line.
+        const down = Math.max(0, Math.min(1, (SPAWN_Z + 11 - rider.z) / 8));
+        const past = Math.max(0, rider.z - SIGN_HIT);
+        const lift = down * down * 4 + past * past * 1.5 + past * 0.9;
+        const sway = this.kit.reducedMotion ? 0 : Math.sin(this.rolled * 0.45 + rider.id) * 0.06;
+        group.position.set(laneX(rider.lane), 0, rider.z);
+        group.rotation.set(0, 0, 0);
+        group.children.forEach((piece, i) => {
+          if (i < 2) { piece.position.y = lift; piece.rotation.x = sway; } else piece.visible = past === 0 && down < 1;
+        });
       } else {
         group.position.set(laneX(rider.lane), LIE[rider.kind] + drop - fall, rider.z);
         group.rotation.set(Math.min(1.3, over * 0.75), crooked, 0);

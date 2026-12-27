@@ -3,13 +3,15 @@
 // thing that happens. All of it runs into the kit's output.
 import type { Kit } from '../platform/kit/types';
 
-export type SoundName = 'step' | 'whiff' | 'jam' | 'restart' | 'meatball' | 'built' | 'fail';
+export type SoundName = 'step' | 'whiff' | 'jam' | 'restart' | 'meatball' | 'built' | 'fail' | 'edge' | 'raised' | 'passed' | 'close' | 'best';
 
 export interface SoundState {
   /** How fast the belt runs now against its speed at the start. 0 is standing still. */
   belt: number;
   /** 0 to 1: how far the run has sped up. */
   progress: number;
+  /** 0 to 1: how far the worth of a bookcase has been raised. It adds a voice to the tune. */
+  heat: number;
   /** The tune plays only while a run is on. */
   tune: boolean;
 }
@@ -17,8 +19,8 @@ export interface SoundState {
 export interface Sound {
   update(state: SoundState): void;
   play(name: SoundName): void;
-  /** A part goes home: each step of the bookcase is a note higher than the last. */
-  placed(step: number): void;
+  /** A part goes home: each step of the bookcase is a note higher than the last. A late grab rings. */
+  placed(step: number, late: boolean): void;
 }
 
 const C = 130.81;
@@ -110,16 +112,21 @@ export function createSound(kit: Kit): Sound {
         if (i % 4 === 0) tone('sine', 120, 45, nextAt, 0.12, 0.26);
         if (i % 4 === 2) puff('highpass', 7000, 6000, nextAt, 0.035, 0.05);
         if (i % 8 === 4) puff('bandpass', 1900, 1400, nextAt, 0.09, 0.09);
+        // A streak is heard: quick notes over the top, more of them the more a bookcase is worth.
+        if (state.heat > 0.2 && i % (state.heat > 0.7 ? 1 : 2) === 0) tone('triangle', note(CLIMB[beat % 6] + 24), note(CLIMB[beat % 6] + 24), nextAt, length * 0.7, 0.02 + state.heat * 0.025);
         beat += 1;
         nextAt += length;
       }
     },
-    placed(step) {
+    placed(step, late) {
       const now = ctx.currentTime + 0.004;
       puff('lowpass', 1500, 180, now, 0.09, 0.4);
       tone('sine', 210, 90, now, 0.09, 0.32);
       const pitch = note(CLIMB[Math.min(CLIMB.length - 1, step)] + 12);
       tone('triangle', pitch, pitch, now + 0.03, 0.26, 0.16);
+      if (!late) return;
+      tone('square', pitch * 2, pitch * 2, now + 0.05, 0.16, 0.05);
+      tone('sine', pitch * 1.5, pitch * 3, now + 0.02, 0.22, 0.1);
     },
     play(name) {
       const now = ctx.currentTime + 0.004;
@@ -128,6 +135,18 @@ export function createSound(kit: Kit): Sound {
       } else if (name === 'whiff') {
         puff('bandpass', 1600, 500, now, 0.12, 0.16);
         tone('sine', 130, 100, now, 0.07, 0.1);
+      } else if (name === 'edge') {
+        tone('sine', 95, 60, now, 0.09, 0.22);
+      } else if (name === 'raised') {
+        [24, 31, 36, 40].forEach((n, i) => tone('square', note(n), note(n), now + 0.06 + i * 0.045, 0.16, 0.05));
+        puff('highpass', 3000, 9000, now, 0.3, 0.09);
+      } else if (name === 'passed') {
+        puff('bandpass', 700, 260, now, 0.22, 0.16);
+      } else if (name === 'close') {
+        puff('bandpass', 2400, 400, now, 0.26, 0.4);
+        tone('sine', 520, 260, now, 0.2, 0.1);
+      } else if (name === 'best') {
+        [31, 36, 40, 43, 48].forEach((n, i) => tone('triangle', note(n), note(n), now + 0.2 + i * 0.07, 0.45, 0.1));
       } else if (name === 'jam') {
         tone('sawtooth', 150, 70, now, 0.5, 0.22);
         tone('square', 159, 62, now, 0.45, 0.12);
@@ -141,6 +160,8 @@ export function createSound(kit: Kit): Sound {
       } else if (name === 'built') {
         [24, 28, 31, 36].forEach((n, i) => tone('triangle', note(n), note(n), now + 0.1 + i * 0.055, 0.5, 0.12));
         tone('sine', 65, 65, now + 0.1, 0.4, 0.26);
+        // The motor winding up a step.
+        tone('sawtooth', 70, 190, now + 0.1, 0.5, 0.05, 0.12);
       } else if (name === 'fail') {
         [19, 15, 12, 7].forEach((n, i) => tone('triangle', note(n), note(n - 0.6), now + i * 0.2, 0.7, 0.18, 0.02));
         tone('sawtooth', 70, 24, now, 1.3, 0.12, 0.05);

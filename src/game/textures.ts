@@ -150,12 +150,38 @@ export function signTexture(kit: Kit, face: SignFace): THREE.CanvasTexture {
   });
 }
 
-/** Yellow and black bars for the edges a hand should keep away from. */
-export function hazardTexture(kit: Kit): THREE.CanvasTexture {
-  return paint(kit, 128, 128, (ctx, w, h) => {
-    ctx.fillStyle = YELLOW;
+/** The low sign: a yellow plate in a red rim, with an arrow to each side to say leave this lane. */
+export function lowSignTexture(kit: Kit): THREE.CanvasTexture {
+  return paint(kit, 512, 290, (ctx, w, h) => {
+    ctx.fillStyle = '#c4281b';
     ctx.fillRect(0, 0, w, h);
+    ctx.fillStyle = YELLOW;
+    ctx.fillRect(26, 26, w - 52, h - 52);
     ctx.fillStyle = '#1b1d20';
+    ctx.font = '800 128px system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('LOW', w / 2, h / 2 + 6, 250);
+    for (const way of [-1, 1]) {
+      const x = w / 2 + way * 206;
+      ctx.beginPath();
+      ctx.moveTo(x, h / 2);
+      ctx.lineTo(x - way * 54, h / 2 - 58);
+      ctx.lineTo(x - way * 54, h / 2 + 58);
+      ctx.closePath();
+      ctx.fill();
+    }
+  });
+}
+
+/** Yellow and black bars for the edges a hand should keep away from. */
+export function hazardTexture(kit: Kit): THREE.CanvasTexture { return stripeTexture(kit, YELLOW, '#1b1d20'); }
+
+export function stripeTexture(kit: Kit, ground: string, bars: string): THREE.CanvasTexture {
+  return paint(kit, 128, 128, (ctx, w, h) => {
+    ctx.fillStyle = ground;
+    ctx.fillRect(0, 0, w, h);
+    ctx.fillStyle = bars;
     for (const x of [-128, 0, 128]) {
       ctx.beginPath();
       ctx.moveTo(x, h);
