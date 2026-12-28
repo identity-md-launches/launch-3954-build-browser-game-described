@@ -4,14 +4,17 @@
 // the right side of the hall.
 import * as THREE from 'three';
 import type { Kit } from '../platform/kit/types';
-import { grainTexture, stripeTexture } from './textures';
-import { BACK, SHELF, SIDE, type Parts } from './parts';
+import { createFigure, type Pose } from './figure';
+import { SIDE, type Parts } from './parts';
+import { box, merged } from './shapes';
+import { KEPT, Row, SLOTS } from './shelves';
+import type { Surfaces } from './surfaces';
+import { stripeTexture } from './textures';
 import { LATE_FROM, PLAN, TROLLEY_Z, laneX } from './tuning';
 
-interface Slot { at: THREE.Vector3; turn: THREE.Quaternion }
 interface Piece { group: THREE.Group; from: THREE.Vector3; fromTurn: THREE.Quaternion; t: number }
 interface Case { root: THREE.Group; pieces: Piece[] }
-interface Leaving { made: Case; t: number; from: THREE.Vector3; to: THREE.Vector3 }
+interface Leaving { made: Case; place: number; t: number; from: THREE.Vector3; to: THREE.Vector3 }
 
 /** aim: what the frame is over. 'late' is a part in the orange, where a grab adds to the streak. */
 export type Aim = 'nothing' | 'part' | 'late';
@@ -35,31 +38,16 @@ export interface Trolley {
 
 const HOVER = 0.66;
 const FLIGHT = 0.2;
-const KEPT = 7;
+/** Bookcases with parts of their own: the one on the deck and those in the air. The row draws the rest. */
+const CASES = 4;
 
-const turned = (x: number, y: number, z: number): THREE.Quaternion => new THREE.Quaternion().setFromEuler(new THREE.Euler(x, y, z));
-
-/** Where each part of PLAN ends up in a bookcase lying on its face. */
-const SLOTS: Slot[] = [
-  { at: new THREE.Vector3(-(SHELF.w / 2 + SIDE.t / 2), SIDE.w / 2 + 0.03, 0), turn: turned(0, 0, Math.PI / 2) },
-  { at: new THREE.Vector3(SHELF.w / 2 + SIDE.t / 2, SIDE.w / 2 + 0.03, 0), turn: turned(0, 0, Math.PI / 2) },
-  { at: new THREE.Vector3(0, SHELF.l / 2 + 0.04, -SIDE.l / 2 + 0.08), turn: turned(Math.PI / 2, 0, 0) },
-  { at: new THREE.Vector3(0, SHELF.l / 2 + 0.04, 0), turn: turned(Math.PI / 2, 0, 0) },
-  { at: new THREE.Vector3(0, SHELF.l / 2 + 0.04, SIDE.l / 2 - 0.08), turn: turned(Math.PI / 2, 0, 0) },
-  { at: new THREE.Vector3(0, SIDE.w + 0.03 + BACK.t / 2, 0), turn: turned(0, 0, 0) },
-];
-
-export function createTrolley(kit: Kit, scene: THREE.Scene, parts: Parts): Trolley {
-  const grain = grainTexture(kit);
-  const material = (color: number, roughness: number, metalness = 0): THREE.MeshStandardMaterial =>
-    new THREE.MeshStandardMaterial({ color, roughness, metalness, bumpMap: grain, bumpScale: 0.4 });
-  const steel = material(0x99a5b0, 0.36, 0.7);
-  const blue = material(0x0058a3, 0.6);
-  const yellow = material(0xffdb00, 0.45);
-  const skin = material(0xc98a62, 0.7);
-  const dark = material(0x22262b, 0.7);
-  const deckTop = material(0x4d5964, 0.75);
-  const frameMaterial = new THREE.MeshStandardMaterial({ color: 0xffdb00, emissive: 0xffc800, emissiveIntensity: 0.35, roughness: 0.4, bumpMap: grain, bumpScale: 0.2 });
+/** landed: a finished bookcase has come down in the row, at that place. */
+export function createTrolley(kit: Kit, scene: THREE.Scene, surfaces: Surfaces, parts: Parts, landed: (at: THREE.Vector3) => void): Trolley {
+  const { steel, rubber } = surfaces;
+  const blue = surfaces.paint(0x0058a3, 0.38, 0.15);
+  const grain = surfaces.grain;
+  const frameMaterial = new THREE.MeshStandardMaterial({ color: 0xffdb00, emissive: 0xffc800, emissiveIntensity: 0.35, roughness: 0.35, bumpMap: grain, bumpScale: 0.2 });
+  const row = new Row(kit, scene, surfaces, parts);
 
   const root = new THREE.Group();
   root.position.set(laneX(1), 0, TROLLEY_Z);
@@ -73,16 +61,21 @@ export function createTrolley(kit: Kit, scene: THREE.Scene, parts: Parts): Troll
     return mesh;
   };
 
-  // The deck and its wheels.
-  solid(new THREE.BoxGeometry(1.98, 0.1, 2.7), deckTop, 0, -0.07, 0);
-  solid(new THREE.BoxGeometry(2.08, 0.14, 0.1), blue, 0, -0.07, 1.36);
-  solid(new THREE.BoxGeometry(2.08, 0.14, 0.1), blue, 0, -0.07, -1.36);
-  const wheel = new THREE.CylinderGeometry(0.2, 0.2, 0.12, 16).rotateZ(Math.PI / 2);
+  // The deck, its rim and handle, and its wheels.
+  const deck = solid(new THREE.BoxGeometry(1.98, 0.1, 2.7), surfaces.plate, 0, -0.07, 0);
+  deck.castShadow = true;
+  solid(merged([box(2.08, 0.14, 0.1, 0, -0.07, 1.36), box(2.08, 0.14, 0.1, 0, -0.07, -1.36), box(0.06, 0.12, 2.7, -1.01, -0.07), box(0.06, 0.12, 2.7, 1.01, -0.07)]), blue, 0, 0, 0);
+  solid(merged([
+    new THREE.CylinderGeometry(0.035, 0.035, 0.9, 10).translate(-1.09, 0.32, 0.62), new THREE.CylinderGeometry(0.035, 0.035, 0.9, 10).translate(-1.09, 0.32, -0.1),
+    new THREE.CylinderGeometry(0.04, 0.04, 0.86, 10).rotateX(Math.PI / 2).translate(-1.09, 0.76, 0.26),
+    ...[-0.85, 0.85].flatMap((x) => [-1.1, 1.1].map((z) => box(0.1, 0.5, 0.1, x, -0.36, z))),
+  ]), steel, 0, 0, 0);
+  const wheel = merged([new THREE.CylinderGeometry(0.2, 0.2, 0.12, 20).rotateZ(Math.PI / 2), box(0.14, 0.22, 0.05), box(0.14, 0.05, 0.22)]);
   const wheels: THREE.Mesh[] = [];
-  for (const x of [-0.85, 0.85]) for (const z of [-1.1, 1.1]) {
-    solid(new THREE.BoxGeometry(0.1, 0.5, 0.1), steel, x, -0.36, z);
-    wheels.push(solid(wheel, dark, x, -0.7, z));
-  }
+  for (const x of [-0.85, 0.85]) for (const z of [-1.1, 1.1]) wheels.push(solid(wheel, rubber, x, -0.7, z));
+  const under = surfaces.patch(3, 3.8, 0.75);
+  under.position.y = -0.888;
+  root.add(under);
 
   // The arm and the frame that grabs.
   const arm = new THREE.Group();
@@ -95,16 +88,20 @@ export function createTrolley(kit: Kit, scene: THREE.Scene, parts: Parts): Troll
   arm.add(frame);
   for (const z of [-1.2, 1.2]) solid(new THREE.BoxGeometry(2.04, 0.1, 0.1), frameMaterial, 0, 0, z, frame);
   for (const x of [-0.98, 0.98]) solid(new THREE.BoxGeometry(0.1, 0.1, 2.5), frameMaterial, x, 0, 0, frame);
+  // Four suction cups on sprung rods.
+  const corners = [-0.8, 0.8].flatMap((x) => [-1.0, 1.0].map((z): [number, number] => [x, z]));
+  solid(merged(corners.flatMap(([x, z]) => [new THREE.CylinderGeometry(0.03, 0.03, 0.26, 10).translate(x, -0.08, z), box(0.24, 0.05, 0.06, x + Math.sign(x) * 0.1, 0.02, z)])), steel, 0, 0, 0, frame);
+  solid(merged(corners.map(([x, z]) => new THREE.CylinderGeometry(0.05, 0.12, 0.09, 14).translate(x, -0.24, z))), rubber, 0, 0, 0, frame);
 
   // The band of belt a grab reaches, drawn across all three lanes.
-  const bandMaterial = new THREE.MeshStandardMaterial({ color: 0xffdb00, emissive: 0xffdb00, emissiveIntensity: 0.25, transparent: true, opacity: 0.2, depthWrite: false, roughness: 0.9 });
+  const bandMaterial = new THREE.MeshStandardMaterial({ color: 0xffdb00, emissive: 0xffdb00, emissiveIntensity: 0.25, transparent: true, opacity: 0.2, depthWrite: false, roughness: 0.9, bumpMap: grain, bumpScale: 0.4 });
   const band = new THREE.Mesh(new THREE.PlaneGeometry(6.4, 2).rotateX(-Math.PI / 2), bandMaterial);
   band.position.y = 0.012;
   scene.add(band);
   // The late part of the window, in orange bars: a grab in here is worth more.
   const lateMap = stripeTexture(kit, '#ff7a1a', '#7a2a00');
   lateMap.repeat.set(9, 1);
-  const lateMaterial = new THREE.MeshStandardMaterial({ map: lateMap, emissive: 0xff5a00, emissiveIntensity: 0.35, transparent: true, opacity: 0.6, depthWrite: false, roughness: 0.85 });
+  const lateMaterial = new THREE.MeshStandardMaterial({ map: lateMap, emissive: 0xff5a00, emissiveIntensity: 0.35, transparent: true, opacity: 0.6, depthWrite: false, roughness: 0.7, bumpMap: grain, bumpScale: 0.4 });
   const lateBand = new THREE.Mesh(new THREE.PlaneGeometry(6.4, 1).rotateX(-Math.PI / 2), lateMaterial);
   lateBand.position.y = 0.014;
   scene.add(lateBand);
@@ -118,33 +115,20 @@ export function createTrolley(kit: Kit, scene: THREE.Scene, parts: Parts): Troll
   const laneGlow = new THREE.Mesh(beam, laneMaterial);
   laneGlow.position.y = 0.01;
   scene.add(laneGlow);
-  const line = new THREE.Mesh(new THREE.PlaneGeometry(6.4, 0.1).rotateX(-Math.PI / 2), new THREE.MeshStandardMaterial({ color: 0xffdb00, emissive: 0xffdb00, emissiveIntensity: 0.7, roughness: 0.8 }));
+  const line = new THREE.Mesh(new THREE.PlaneGeometry(6.4, 0.1).rotateX(-Math.PI / 2), new THREE.MeshStandardMaterial({ color: 0xffdb00, emissive: 0xffd000, emissiveIntensity: 1.7, roughness: 0.6, bumpMap: grain, bumpScale: 0.2 }));
   line.position.y = 0.016;
   scene.add(line);
 
-  // The worker.
-  const worker = new THREE.Group();
-  worker.position.set(-1.42, -0.9, 0.25);
-  root.add(worker);
-  solid(new THREE.CapsuleGeometry(0.14, 0.62, 4, 10), blue, -0.15, 0.45, 0, worker);
-  solid(new THREE.CapsuleGeometry(0.14, 0.62, 4, 10), blue, 0.15, 0.45, 0, worker);
-  const torso = new THREE.Group();
-  torso.position.y = 0.88;
-  worker.add(torso);
-  solid(new THREE.CapsuleGeometry(0.29, 0.5, 6, 14), yellow, 0, 0.42, 0, torso);
-  solid(new THREE.BoxGeometry(0.42, 0.5, 0.1), blue, 0, 0.3, -0.26, torso);
-  solid(new THREE.SphereGeometry(0.23, 18, 14), skin, 0, 1.12, 0, torso);
-  solid(new THREE.SphereGeometry(0.25, 18, 10, 0, Math.PI * 2, 0, Math.PI / 2), blue, 0, 1.16, 0, torso);
-  solid(new THREE.BoxGeometry(0.34, 0.04, 0.26), blue, 0, 1.17, -0.28, torso);
-  const arms: THREE.Group[] = [];
-  for (const x of [-0.36, 0.36]) {
-    const shoulder = new THREE.Group();
-    shoulder.position.set(x, 0.68, 0);
-    torso.add(shoulder);
-    solid(new THREE.CapsuleGeometry(0.09, 0.36, 4, 10), yellow, 0, -0.22, 0, shoulder);
-    solid(new THREE.CapsuleGeometry(0.075, 0.22, 4, 10), skin, 0, -0.55, 0, shoulder);
-    arms.push(shoulder);
-  }
+  // The worker, at the trolley's side.
+  const worker = createFigure(surfaces, { shirt: 0xffdb00, trousers: 0x0058a3, cap: 0x0058a3, skin: 0xc98a62, hair: 0x5a3218 });
+  const stand = new THREE.Group();
+  stand.position.set(-1.5, -0.9, 0.35);
+  stand.add(worker.root);
+  root.add(stand);
+  const underWorker = surfaces.patch(1.2, 1.1, 0.6);
+  underWorker.position.set(-1.5, -0.886, 0.35);
+  root.add(underWorker);
+  const pose: Pose = { stride: 0, going: 0, side: true, hold: 1, reach: 0, cheer: 0, dismay: 0, look: 0, breath: 0 };
 
   // ---- bookcases -----------------------------------------------------------
   const buildCase = (): Case => {
@@ -160,7 +144,7 @@ export function createTrolley(kit: Kit, scene: THREE.Scene, parts: Parts): Troll
     return { root: holder, pieces };
   };
   const pool: Case[] = [];
-  for (let i = 0; i < KEPT + 2; i += 1) pool.push(buildCase());
+  for (let i = 0; i < CASES; i += 1) pool.push(buildCase());
   let current = 0;
   let sent = 0;
   let leaving: Leaving[] = [];
@@ -174,13 +158,6 @@ export function createTrolley(kit: Kit, scene: THREE.Scene, parts: Parts): Troll
     made.root.scale.setScalar(1);
     for (const piece of made.pieces) { piece.group.visible = false; piece.t = 1; }
   };
-  const settle = (made: Case) => made.pieces.forEach((piece, i) => {
-    piece.group.visible = true;
-    piece.t = 1;
-    piece.group.position.copy(SLOTS[i].at);
-    piece.group.quaternion.copy(SLOTS[i].turn);
-  });
-
   const ghosts = PLAN.map((kind, i) => {
     const mesh = parts.ghost(kind);
     mesh.position.copy(SLOTS[i].at);
@@ -201,7 +178,18 @@ export function createTrolley(kit: Kit, scene: THREE.Scene, parts: Parts): Troll
   const paintWarm = new THREE.Color(0xffdb00);
   const paintHot = new THREE.Color(0xff5a08);
   let lean = 0;
+  let cheer = 0;
+  let dismay = 0;
   const scratch = new THREE.Vector3();
+  /** It has arrived: the row draws it from here on, and its own parts are free for the next one. */
+  const land = (one: Leaving) => {
+    one.made.root.position.copy(one.to);
+    one.made.root.rotation.set(-Math.PI / 2, -0.75, 0);
+    one.made.root.updateMatrixWorld(true);
+    row.land(one.place, one.made.root.matrixWorld);
+    one.made.root.visible = false;
+    landed(one.to);
+  };
   layOut();
 
   return {
@@ -214,6 +202,9 @@ export function createTrolley(kit: Kit, scene: THREE.Scene, parts: Parts): Troll
       shaken = 0;
       bumped = 0;
       lastLane = 1;
+      cheer = 0;
+      dismay = 0;
+      row.clear();
       for (const made of pool) made.root.visible = false;
       root.position.x = laneX(1);
       layOut();
@@ -233,14 +224,18 @@ export function createTrolley(kit: Kit, scene: THREE.Scene, parts: Parts): Troll
       scene.add(made.root);
       made.root.position.copy(from);
       const place = sent % KEPT;
-      leaving.push({ made, t: -FLIGHT * 1.1, from, to: new THREE.Vector3(5.35, -0.9 + SIDE.l / 2 + 0.02, -1.5 - place * 2.5) });
+      row.vacate(place);
+      leaving.push({ made, place, t: -FLIGHT * 1.1, from, to: new THREE.Vector3(5.35, -0.9 + SIDE.l / 2 + 0.02, -1.2 - place * 2.4) });
       sent += 1;
       current = (current + 1) % pool.length;
-      leaving = leaving.filter((one) => one.made !== pool[current]);
+      // Built faster than they land: the one whose parts are needed lands now.
+      for (const one of leaving) if (one.made === pool[current]) { land(one); one.t = 1; }
+      leaving = leaving.filter((one) => one.t < 1);
+      cheer = 1;
       layOut();
     },
     snatch() { snatching = 1; },
-    jolt() { shaken = 1; },
+    jolt() { shaken = 1; cheer = 0; },
     bump(way) { bumped = way; },
     update(dt, state) {
       clock += dt;
@@ -252,7 +247,7 @@ export function createTrolley(kit: Kit, scene: THREE.Scene, parts: Parts): Troll
       root.position.x += (goal - before) * (1 - Math.exp(-dt * 22));
       const speed = (root.position.x - before) / Math.max(dt, 0.001);
       lean += (Math.max(-0.16, Math.min(0.16, -speed * 0.012)) - lean) * Math.min(1, dt * 14);
-      worker.rotation.z = lean;
+      stand.rotation.z = lean;
       for (const one of wheels) one.rotation.x -= speed * dt * 0.6;
 
       snatching = Math.max(0, snatching - dt * 6.5);
@@ -265,20 +260,30 @@ export function createTrolley(kit: Kit, scene: THREE.Scene, parts: Parts): Troll
       const late = state.aim === 'late' && !state.stopped;
       frameMaterial.emissive.copy(late ? hot : warm);
       frameMaterial.color.copy(late ? paintHot : paintWarm);
-      frameMaterial.emissiveIntensity = late ? 1.3 : over ? 1.1 : 0.35 + state.heat * 0.35;
+      frameMaterial.emissiveIntensity = late ? 2.6 : over ? 1.1 : 0.3 + state.heat * 0.35;
       // The frame swells in the orange as well as changing colour.
       frame.scale.setScalar(late ? 1.06 : 1);
-      bandMaterial.opacity = over ? 0.34 : 0.18;
+      bandMaterial.opacity = over ? 0.26 : 0.14;
       band.scale.z = state.reach;
-      lateMaterial.opacity = late ? 0.95 : 0.55;
-      lateMaterial.emissiveIntensity = late ? 1.1 : 0.3 + state.heat * 0.3;
+      lateMaterial.opacity = late ? 1 : 0.78;
+      lateMaterial.emissiveIntensity = late ? 1.6 : 0.3 + state.heat * 0.4;
       lateBand.scale.z = state.reach * (1 - LATE_FROM);
       lateBand.position.z = (state.reach * (1 + LATE_FROM)) / 2;
       laneGlow.position.x = root.position.x;
       laneMaterial.opacity = state.stopped ? 0.08 : 0.3 + lit * 0.5;
-      for (const one of arms) one.rotation.x = 1.15 + drop * 0.75 - shaken * 1.9;
-      torso.rotation.x = -0.12 - drop * 0.22 + shaken * 0.2;
-      torso.position.y = 0.88 + (state.stopped ? 0 : Math.abs(Math.sin(clock * 7)) * 0.03);
+      // Steps sideways with the trolley, reaches with the frame, jumps for a finished bookcase, holds the head in a jam.
+      cheer = Math.max(0, cheer - dt * 1.7);
+      dismay += ((state.stopped ? 1 : 0) - dismay) * Math.min(1, dt * 9);
+      pose.stride += Math.min(Math.abs(speed), 14) * dt * 2.4;
+      pose.going += ((Math.abs(speed) > 0.6 ? 1 : 0) - pose.going) * Math.min(1, dt * 18);
+      pose.reach = drop;
+      pose.cheer = Math.sin(Math.min(1, cheer * 1.6) * Math.PI * 0.5) * (cheer > 0 ? 1 : 0) * (1 - dismay);
+      pose.hold = 1 - Math.max(pose.cheer, dismay);
+      pose.dismay = dismay;
+      pose.look = dismay > 0.3 && !kit.reducedMotion ? Math.sin(clock * 11) * 0.35 * dismay : Math.sin(clock * 0.8) * 0.15 - lean * 1.5;
+      pose.breath = Math.sin(clock * 7);
+      worker.pose(pose);
+      row.update(dt);
 
       const glow = kit.reducedMotion ? 0.5 : 0.42 + 0.16 * Math.sin(clock * 9);
       parts.ghostMaterial.opacity = glow;
@@ -300,11 +305,11 @@ export function createTrolley(kit: Kit, scene: THREE.Scene, parts: Parts): Troll
         if (one.t <= 0) continue;
         const t = Math.min(1, one.t);
         const k = t * t * (3 - 2 * t);
-        if (t >= 1) settle(one.made);
         scratch.lerpVectors(one.from, one.to, k);
         one.made.root.position.set(scratch.x, scratch.y + Math.sin(t * Math.PI) * 2.4, scratch.z);
         one.made.root.rotation.x = (-Math.PI / 2) * k;
         one.made.root.rotation.y = -0.75 * k;
+        if (t >= 1) land(one);
       }
       leaving = leaving.filter((one) => one.t < 1);
     },

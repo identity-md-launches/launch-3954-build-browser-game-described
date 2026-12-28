@@ -8,33 +8,31 @@
 // finished bookcase speeds the belt up. Three jams end the run.
 //
 // This file joins the pieces. The rules are in sim.ts and tuning.ts, the hall
-// in warehouse.ts, the trolley and the bookcase in trolley.ts, what rides the
-// belt in parts.ts and riders.ts, the card on the screen in overlay.ts.
+// in warehouse.ts and racks.ts, who works in it in figure.ts and traffic.ts, the
+// trolley and the bookcase in trolley.ts and shelves.ts, what rides the belt in
+// parts.ts and riders.ts, what flies off it in effects.ts, how a frame is drawn
+// in pipeline.ts, the card on the screen in overlay.ts, the sound in audio.ts.
 import * as THREE from 'three';
 import type { Game, GameDefinition, InputState, Kit, RunOptions, RunSnapshot } from '../platform/kit/types';
 import { createSound, type SoundName } from './audio';
 import { CameraRig } from './camera';
-import { Flash } from './flash';
+import { Effects } from './effects';
 import { Overlay } from './overlay';
 import { createParts } from './parts';
 import { pilot } from './pilot';
+import { Pipeline } from './pipeline';
 import { RiderView } from './riders';
 import { Sim, type JamCause, type Rider } from './sim';
-import { Sparks } from './sparks';
 import { Steer } from './steer';
+import { createSurfaces } from './surfaces';
+import { createTraffic } from './traffic';
 import { createTrolley } from './trolley';
 import { DIFFICULTY, MAX_JAMS, NAMES, START_SPEED, TROLLEY_Z, laneX, type Need } from './tuning';
 import { buildWarehouse } from './warehouse';
 
-const WOOD = [0xe3b86c, 0xf4f3ee, 0xb98a55];
-const FLAG = [0x0058a3, 0xffdb00, 0xffffff];
-const EMBER = [0xff7a1a, 0xffb300, 0xfff0c0];
-const GRAVY = [0x7d4120, 0xa8622f, 0xffdb00];
-const SMASH = [0xc4281b, 0xffb300, 0xb98a55, 0x2a2d31];
 /** The wrecked belt stays behind the end screen this long, then the hall goes back to work. */
 const AFTER_SECONDS = 5;
 
-const LIGHT = { grab: 0xffe08a, late: 0xff7a1a, built: 0xffdb00, meatball: 0xffb060, jam: 0xff2a1a, sign: 0xbfd8ff };
 /** Seconds to the first part: time to read the hint on the first run, then straight back to it. */
 const FIRST_ROW = 3.1;
 const AGAIN_ROW = 1.8;
@@ -48,16 +46,18 @@ type Scene = 'run' | 'after' | 'title';
 
 function setup(kit: Kit): Game {
   const scene = new THREE.Scene();
-  kit.renderer.toneMappingExposure = 1.02;
-  const hall = buildWarehouse(kit, scene);
-  const parts = createParts(kit);
-  const riders = new RiderView(kit, scene, parts);
-  const trolley = createTrolley(kit, scene, parts);
-  const sparks = new Sparks(kit, scene);
-  const flash = new Flash(kit, scene);
-  const rig = new CameraRig();
-  const overlay = new Overlay();
+  kit.renderer.toneMappingExposure = 1;
+  const surfaces = createSurfaces(kit);
+  const hall = buildWarehouse(kit, scene, surfaces);
+  const traffic = createTraffic(kit, scene, surfaces);
+  const parts = createParts(kit, surfaces);
+  const riders = new RiderView(kit, scene, parts, surfaces);
+  const effects = new Effects(kit, scene, surfaces);
   const sound = createSound(kit);
+  const trolley = createTrolley(kit, scene, surfaces, parts, (at) => { effects.landed(at); sound.play('landed', 0.6, now === 'run' ? 1 : 0.4); });
+  const rig = new CameraRig();
+  const pipeline = new Pipeline(kit, scene, rig.camera);
+  const overlay = new Overlay(kit);
   const steer = new Steer();
 
   let now: Scene = 'title';
@@ -71,12 +71,15 @@ function setup(kit: Kit): Game {
   let toldLate = false;
   let toldSign = false;
   let alarm = 0;
+  /** Low signs that have been called out already. */
+  const warned = new Set<number>();
   let shown: RunSnapshot = { score: 0, progress: 0, health: 1, stats: {} };
   /** Words stand over the trolley, so that they never cover the line. */
   const deck = new THREE.Vector3();
   const onDeck = () => deck.set(trolley.position.x, 0.4, TROLLEY_Z + 1);
 
-  const play = (name: SoundName) => { if (now === 'run') sound.play(name); };
+  /** side: -1 left to 1 right. Most sounds come from the trolley's lane. */
+  const play = (name: SoundName, side = sim.lane - 1) => { if (now === 'run') sound.play(name, side * 0.55); };
   const lean = (amount: number) => { if (!kit.reducedMotion) rig.kick(amount); };
   const jolt = (amount: number) => { if (!kit.reducedMotion) rig.jolt(amount); };
 
@@ -97,24 +100,22 @@ function setup(kit: Kit): Game {
       const at = riders.at(rider);
       const late = timing === 'late';
       trolley.take(step, at);
-      sparks.burst(at, late ? 26 : 12, late ? 6 : 3.4, late ? EMBER : WOOD);
-      flash.at(at, late ? LIGHT.late : LIGHT.grab, late ? 1.7 : 1);
+      effects.grab(at, late);
       if (late) lean(0.12);
       if (now !== 'run') return;
-      sound.placed(step, late);
+      sound.placed(step, late, (rider.lane - 1) * 0.55);
       // A grab that raises the worth says so instead.
       if (late && sim.worth === worthShown) overlay.rise('Late grab', onDeck(), 'late', 0.7);
     },
     raised(worth) {
-      flash.at(onDeck(), LIGHT.late, 2);
+      effects.raised(onDeck());
       play('raised');
       if (now === 'run') overlay.rise(`Worth x${worth}`, deck, 'late');
     },
     built(total, points) {
       trolley.finish();
       onDeck();
-      sparks.burst(deck, 40 + points * 8, 7 + points * 0.4, FLAG);
-      flash.at(deck, LIGHT.built, 2.2);
+      effects.built(deck, points);
       hall.surge(1);
       play('built');
       jolt(0.12);
@@ -131,19 +132,17 @@ function setup(kit: Kit): Game {
     meatball(rider, points) {
       const at = riders.at(rider);
       trolley.snatch();
-      sparks.burst(at, 26, 5.5, GRAVY);
-      flash.at(at, LIGHT.meatball, 1.8);
+      effects.meatball(at);
       play('meatball');
       if (now !== 'run') return;
       overlay.rise(`Meatball +${points}`, onDeck());
       count(deck);
     },
     dodged(rider, close) {
-      play(close ? 'close' : 'passed');
+      play(close ? 'close' : 'passed', rider.lane - 1);
       if (!close) return;
       deck.set(laneX(rider.lane), 0.5, 0.3);
-      flash.at(deck, LIGHT.sign, 1.2);
-      sparks.burst(deck, 8, 4, FLAG);
+      effects.close(deck);
     },
     whiff() { trolley.snatch(); play('whiff'); },
     jammed(rider, cause, need) {
@@ -152,10 +151,9 @@ function setup(kit: Kit): Game {
       if (cause === 'wrong') trolley.snatch();
       trolley.jolt();
       if (cause === 'sign') at.y = 0.8;
-      sparks.burst(at, 44, 7.5, SMASH);
-      flash.at(at, LIGHT.jam, 3);
+      effects.jam(at);
       jolt(0.5);
-      play('jam');
+      play('jam', rider.lane - 1);
       if (now !== 'run') return;
       if (worthShown > sim.worth) overlay.rise(`Worth back to x${sim.worth}`, onDeck(), 'bad');
       const left = MAX_JAMS - sim.jams;
@@ -195,7 +193,7 @@ function setup(kit: Kit): Game {
   const finish = () => {
     now = 'after';
     since = 0;
-    sound.play('fail');
+    sound.play('fail', 0);
     record();
     const { kind, cause, need } = sim.lastJam;
     kit.end({
@@ -219,13 +217,26 @@ function setup(kit: Kit): Game {
     alarm += ((stopped ? 1 : 0) - alarm) * Math.min(1, dt * 12);
     riders.sync(sim.riders, sim.moved);
     riders.update(dt);
+    riders.warm();
     const under = sim.under();
     const aim = !under ? 'nothing' : under.kind === sim.need && sim.isLate(under) ? 'late' : 'part';
     trolley.update(dt, { lane: sim.lane, step: sim.step, reach: sim.reach, aim, heat: sim.warmth, stopped });
-    hall.update(sim.moved, dt, alarm > 0.02 ? alarm : 0);
-    sparks.update(dt);
-    flash.update(dt);
-    sound.update({ belt: sim.flow / START_SPEED, progress: sim.progress, heat: sim.warmth, tune: now === 'run' });
+    const red = alarm > 0.02 ? alarm : 0;
+    hall.update(dt, { moved: sim.moved, alarm: red, heat: sim.warmth });
+    traffic.update(dt);
+    effects.update(dt, sim.moved);
+    pipeline.update(dt, red, sim.warmth);
+    // What is on its way is heard before it arrives: the meatball rolls, a low sign beeps.
+    let rolling = 0;
+    let coming: Rider | null = null;
+    for (const rider of sim.riders) {
+      if (rider.kind === 'meatball') {
+        rolling = Math.max(rolling, 1 - Math.min(1, Math.abs(rider.z) / 26));
+        if (rider.z > -26) effects.steam(riders.at(rider), dt);
+      } else if (rider.kind === 'sign' && rider.z < 0 && rider.z > -sim.speed * 1.5 && !warned.has(rider.id)) coming = rider;
+    }
+    if (coming) { warned.add(coming.id); play('warn', coming.lane - 1); }
+    sound.update({ belt: sim.flow / START_SPEED, progress: sim.progress, heat: sim.warmth, scene: now, rolling, truck: traffic.nearness, stopped });
   };
 
   const refit = () => rig.fit(kit.hud.layout());
@@ -256,7 +267,8 @@ function setup(kit: Kit): Game {
     now = as;
     since = 0;
     riders.clear();
-    flash.clear();
+    effects.clear();
+    warned.clear();
     trolley.reset();
     steer.reset();
     overlay.clear(kit.hud.canvas);
@@ -316,6 +328,7 @@ function setup(kit: Kit): Game {
       rig.update(dt, true);
     },
     snapshot() { return shown; },
+    render(renderer: THREE.WebGLRenderer) { pipeline.render(renderer); },
     resize() { refit(); fittedTo = kit.hud.layout(); },
   };
   refit();
@@ -326,8 +339,8 @@ function setup(kit: Kit): Game {
 
 export const gameDefinition: GameDefinition = {
   title: 'Flatpack Frenzy',
-  tagline: 'Build bookcases faster than the belt.',
-  briefing: 'Grab the part each bookcase needs as it crosses the line: sides, shelves, then the back panel. A wrong or missed part jams the belt, and three jams end the run. Late grabs make each bookcase worth more.',
+  tagline: 'Build BILLY before the belt beats you.',
+  briefing: 'You work the returns belt at IKEA, and it never ends. Grab the sides, then the shelves, then the back panel as each one crosses the line. Every bookcase speeds the belt up. A wrong or missed part jams it, and three jams end the run.',
   theme: { accent: '#ffdb00', ink: '#ffffff', surface: '#0b2a47' },
   actions: { primary: 'Grab' },
   options: [DIFFICULTY],

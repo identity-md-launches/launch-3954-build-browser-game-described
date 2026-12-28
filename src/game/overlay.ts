@@ -2,7 +2,7 @@
 // and needs later, and the three jam lamps) and the words that rise from a
 // score. All of it is placed from the kit's own layout, every frame.
 import * as THREE from 'three';
-import type { HudLayout } from '../platform/kit/types';
+import type { HudLayout, Kit } from '../platform/kit/types';
 import { MAX_JAMS, PLAN, type Need } from './tuning';
 
 const INK = '#232220';
@@ -24,6 +24,13 @@ interface Box { x: number; y: number; w: number; h: number; stacked: boolean }
 export class Overlay {
   private rising: Rising[] = [];
   private readonly spot = new THREE.Vector3();
+  /** Seconds since the part in hand changed, and since the last jam lamp went red. */
+  private stepAge = 9;
+  private jamAge = 9;
+  private lastStep = 0;
+  private lastJams = 0;
+
+  constructor(private readonly kit: Kit) {}
 
   rise(text: string, at: THREE.Vector3, mood: Mood = 'good', life = 1.1): void { this.rising.push({ text, at: at.clone(), age: 0, mood, life }); }
 
@@ -37,6 +44,10 @@ export class Overlay {
     if (!ctx) return;
     ctx.clearRect(0, 0, canvas.width, canvas.height);
     const card = this.place(layout);
+    this.stepAge = step === this.lastStep ? this.stepAge + dt : 0;
+    this.jamAge = jams > this.lastJams ? 0 : this.jamAge + dt;
+    this.lastStep = step;
+    this.lastJams = jams;
     this.card(ctx, card, step, jams);
     this.words(ctx, layout, camera, card, dt);
   }
@@ -71,15 +82,22 @@ export class Overlay {
     const cell = (box.w - (box.stacked ? 0 : lamps) - 14) / PLAN.length;
     const row = box.stacked ? 42 : box.h;
     const middle = box.y + row / 2;
+    // The yellow cell opens on the next part and the one just placed swells once. Neither leaves the card.
+    const calm = this.kit.reducedMotion;
+    const open = calm ? 1 : Math.min(1, 0.45 + this.stepAge * 4.5);
+    const swell = calm ? 0 : Math.max(0, 1 - this.stepAge * 5) * 0.22;
+    const placed = (step + PLAN.length - 1) % PLAN.length;
     PLAN.forEach((kind, i) => {
       const x = box.x + 8 + cell * (i + 0.5);
       if (i === step) {
+        const w = (cell - 2) * open;
+        const h = (row - 10) * open;
         ctx.fillStyle = YELLOW;
         ctx.beginPath();
-        ctx.roundRect(x - cell / 2 + 1, box.y + 5, cell - 2, row - 10, 9);
+        ctx.roundRect(x - w / 2, box.y + row / 2 - h / 2, w, h, 9 * open);
         ctx.fill();
       }
-      this.icon(ctx, kind, x, middle, row * 0.6 * Math.min(1, cell / 34), i < step ? 'done' : i === step ? 'next' : 'later');
+      this.icon(ctx, kind, x, middle, row * 0.6 * Math.min(1, cell / 34) * (i === placed ? 1 + swell : 1), i < step ? 'done' : i === step ? 'next' : 'later');
     });
     // The jam lamps: a ring while spare, a red disc with a cross once used.
     const from = box.stacked ? box.x + 4 : box.x + box.w - lamps;
@@ -93,8 +111,9 @@ export class Overlay {
     const r = Math.min(8.5, gap * 0.42);
     for (let i = 0; i < MAX_JAMS; i += 1) {
       const x = from + 46 + gap * (i + 0.5);
+      const size = i === jams - 1 && !calm ? r * (1 + Math.max(0, 1 - this.jamAge * 3) * 0.18) : r;
       ctx.beginPath();
-      ctx.arc(x, level, r, 0, Math.PI * 2);
+      ctx.arc(x, level, size, 0, Math.PI * 2);
       ctx.lineWidth = 2;
       if (i < jams) {
         ctx.fillStyle = RED;

@@ -3,25 +3,63 @@
 import * as THREE from 'three';
 import type { Kit } from '../platform/kit/types';
 import type { Rider } from './sim';
-import { LIE, type Parts, type RiderKind } from './parts';
+import { LIE, PATCH, type Parts, type RiderKind } from './parts';
+import type { Surfaces } from './surfaces';
 import { BELT_END, SIGN_HIT, SPAWN_Z, laneX } from './tuning';
 
 interface Loose { kind: RiderKind; group: THREE.Group; speed: THREE.Vector3; spin: THREE.Vector3; age: number }
 
 const LOOSE_SECONDS = 1.05;
+const PATCHES = 48;
+const KINDS: readonly RiderKind[] = ['side', 'shelf', 'back', 'box', 'door', 'meatball', 'sign'];
 
 export class RiderView {
   private readonly spare = new Map<RiderKind, THREE.Group[]>();
   private readonly live = new Map<number, { kind: RiderKind; group: THREE.Group }>();
   private loose: Loose[] = [];
   private rolled = 0;
+  private warming = 4;
+  private readonly unseen: Array<{ kind: RiderKind; group: THREE.Group }> = [];
+  /** The dark patch each thing presses into the belt, all drawn in one call. */
+  private readonly patches: THREE.InstancedMesh;
+  private readonly spot = new THREE.Matrix4();
+  private readonly flat = new THREE.Quaternion();
+  private readonly place = new THREE.Vector3();
+  private readonly size = new THREE.Vector3();
 
-  constructor(private readonly kit: Kit, private readonly scene: THREE.Scene, private readonly parts: Parts) {}
+  constructor(private readonly kit: Kit, private readonly scene: THREE.Scene, private readonly parts: Parts, surfaces: Surfaces) {
+    const { geometry, material } = surfaces.patch(1, 1, 0.62);
+    this.patches = new THREE.InstancedMesh(geometry, material, PATCHES);
+    this.patches.frustumCulled = false;
+    this.patches.renderOrder = -1;
+    this.patches.count = 0;
+    scene.add(this.patches);
+  }
+
+  /**
+   * Draws one of everything under the floor for the first few frames of the title screen, so that nothing
+   * has to be made ready in the middle of a run, where it would hold a frame up.
+   */
+  warm(): void {
+    if (this.warming === 0) return;
+    this.warming -= 1;
+    if (this.unseen.length === 0) {
+      for (const kind of KINDS) {
+        const group = this.borrow(kind);
+        group.position.set(0, -4, -6);
+        this.unseen.push({ kind, group });
+      }
+    }
+    if (this.warming > 0) return;
+    for (const one of this.unseen) this.giveBack(one.kind, one.group);
+    this.unseen.length = 0;
+  }
 
   /** Puts every rider where the rules say it is. */
   sync(riders: readonly Rider[], moved: number): void {
     this.rolled += moved;
     const seen = new Set<number>();
+    let patched = 0;
     for (const rider of riders) {
       seen.add(rider.id);
       let held = this.live.get(rider.id);
@@ -46,14 +84,25 @@ export class RiderView {
         group.position.set(laneX(rider.lane), 0, rider.z);
         group.rotation.set(0, 0, 0);
         group.children.forEach((piece, i) => {
-          if (i < 2) { piece.position.y = lift; piece.rotation.x = sway; } else piece.visible = past === 0 && down < 1;
+          if (i < 3) { piece.position.y = lift; piece.rotation.x = sway; } else piece.visible = past === 0 && down < 1;
         });
       } else {
-        group.position.set(laneX(rider.lane), LIE[rider.kind] + drop - fall, rider.z);
+        // The rollers under the belt make it all tremble a little, more the faster it runs.
+        const tremble = this.kit.reducedMotion || moved === 0 ? 0 : Math.abs(Math.sin(this.rolled * 2.6 + rider.id * 1.7)) * Math.min(0.022, moved * 0.09);
+        group.position.set(laneX(rider.lane), LIE[rider.kind] + drop - fall + tremble, rider.z);
         group.rotation.set(Math.min(1.3, over * 0.75), crooked, 0);
       }
       group.scale.setScalar(Math.max(0.01, Math.min(1, (2.3 - over) * 1.4)));
+      if (rider.kind !== 'sign' && over === 0 && patched < PATCHES) {
+        const [w, d] = PATCH[rider.kind];
+        const height = group.position.y - LIE[rider.kind];
+        const spread = 1 / (1 + height * 1.6);
+        this.patches.setMatrixAt(patched, this.spot.compose(this.place.set(group.position.x, 0.013, rider.z), this.flat, this.size.set(w * spread, 1, d * spread)));
+        patched += 1;
+      }
     }
+    this.patches.count = patched;
+    this.patches.instanceMatrix.needsUpdate = true;
     for (const [id, held] of this.live) if (!seen.has(id)) { this.live.delete(id); this.giveBack(held.kind, held.group); }
   }
 

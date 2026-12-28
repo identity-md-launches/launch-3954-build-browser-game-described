@@ -1,6 +1,7 @@
 // Small bright chips that burst from a grab, a finished bookcase or a jam.
 import * as THREE from 'three';
 import type { Kit } from '../platform/kit/types';
+import type { Surfaces } from './surfaces';
 
 interface Chip { x: number; y: number; z: number; vx: number; vy: number; vz: number; life: number; span: number; size: number; turn: number }
 
@@ -16,9 +17,9 @@ export class Sparks {
   private next = 0;
   private readonly most: number;
 
-  constructor(private readonly kit: Kit, scene: THREE.Scene) {
+  constructor(private readonly kit: Kit, scene: THREE.Scene, surfaces: Surfaces) {
     this.most = kit.quality === 'low' ? 90 : 220;
-    this.mesh = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 0.35, 0.7), new THREE.MeshStandardMaterial({ roughness: 0.6 }), this.most);
+    this.mesh = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 0.35, 0.7), new THREE.MeshStandardMaterial({ roughness: 0.55, bumpMap: surfaces.grain, bumpScale: 0.5 }), this.most);
     this.mesh.frustumCulled = false;
     this.at.makeScale(0, 0, 0);
     for (let i = 0; i < this.most; i += 1) {
@@ -26,6 +27,7 @@ export class Sparks {
       this.mesh.setMatrixAt(i, this.at);
       this.mesh.setColorAt(i, this.tint.setHex(0xffffff));
     }
+    this.mesh.castShadow = true;
     scene.add(this.mesh);
   }
 

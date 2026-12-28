@@ -56,7 +56,7 @@ export class Flash {
       const t = Math.min(1, ring.age / ring.span);
       const size = ring.size * (0.35 + 0.65 * (1 - (1 - t) * (1 - t)));
       ring.mesh.scale.set(size, 1, size);
-      ring.look.opacity = (1 - t) * (this.kit.reducedMotion ? 0.3 : 0.65);
+      ring.look.opacity = (1 - t) * (this.kit.reducedMotion ? 0.25 : 0.5);
       if (t >= 1) ring.mesh.visible = false;
     }
   }
