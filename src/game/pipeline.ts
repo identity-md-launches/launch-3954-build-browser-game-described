@@ -80,7 +80,9 @@ export class Pipeline {
     if (!this.size.equals(this.drawn)) {
       this.drawn.copy(this.size);
       this.target.setSize(this.size.x, this.size.y);
-      this.composer.setSize(this.size.x, this.size.y);
+      // Sized directly: the composer's own setSize would multiply these pixels by the pixel ratio once more.
+      this.composer.renderTarget1.setSize(this.size.x, this.size.y);
+      this.composer.renderTarget2.setSize(this.size.x, this.size.y);
       // The glow is soft, so half the pixels each way are enough for it.
       this.bloom.setSize(Math.ceil(this.size.x / 2), Math.ceil(this.size.y / 2));
     }

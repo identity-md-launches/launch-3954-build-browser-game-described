@@ -3,20 +3,22 @@
 // Parts of a bookcase ride towards the player in three lanes. Step the trolley
 // to the lane with the part the bookcase needs and grab it as it crosses the
 // line: two sides, three shelves, the back panel. A wrong part, the right one
-// let by, or a low sign in the trolley's lane jams the belt. A grab left late,
-// in the orange, makes each bookcase worth more, until the next jam. Every
-// finished bookcase speeds the belt up. Three jams end the run.
+// let by, or a low sign in the trolley's lane jams the belt. Every finished
+// bookcase scores one and speeds the belt up. A grab left late, in the orange,
+// raises the bonus each bookcase pays, until the next jam. Three jams end the run.
 //
 // This file joins the pieces. The rules are in sim.ts and tuning.ts, the hall
 // in warehouse.ts and racks.ts, who works in it in figure.ts and traffic.ts, the
 // trolley and the bookcase in trolley.ts and shelves.ts, what rides the belt in
 // parts.ts and riders.ts, what flies off it in effects.ts, how a frame is drawn
-// in pipeline.ts, the card on the screen in overlay.ts, the sound in audio.ts.
+// in pipeline.ts, the card on the screen in overlay.ts, the notice line in
+// notices.ts, the sound in audio.ts.
 import * as THREE from 'three';
 import type { Game, GameDefinition, InputState, Kit, RunOptions, RunSnapshot } from '../platform/kit/types';
 import { createSound, type SoundName } from './audio';
 import { CameraRig } from './camera';
 import { Effects } from './effects';
+import { Notices } from './notices';
 import { Overlay } from './overlay';
 import { createParts } from './parts';
 import { pilot } from './pilot';
@@ -39,7 +41,7 @@ const AGAIN_ROW = 1.8;
 /** Where a new belt speed is called out: far up the belt, where the next parts come from. */
 const UP_BELT = new THREE.Vector3(0, 1, -16);
 
-const times = (speed: number): string => `${(speed / START_SPEED).toFixed(1)}x`;
+const times = (speed: number): string => `${(speed / START_SPEED).toFixed(2)}x`;
 const named = (rider: Rider): string => (rider.kind === 'meatball' || rider.kind === 'sign' ? 'low sign' : NAMES[rider.kind]);
 
 type Scene = 'run' | 'after' | 'title';
@@ -58,18 +60,16 @@ function setup(kit: Kit): Game {
   const rig = new CameraRig();
   const pipeline = new Pipeline(kit, scene, rig.camera);
   const overlay = new Overlay(kit);
+  const notices = new Notices(kit);
   const steer = new Steer();
 
   let now: Scene = 'title';
   let since = 0;
   let best = 0;
+  let bestBonus = 0;
   let runs = 0;
   let passedBest = false;
   let worthShown = 0;
-  let hinted = false;
-  /** Each of these is explained once, the first time it matters. */
-  let toldLate = false;
-  let toldSign = false;
   let alarm = 0;
   /** Low signs that have been called out already. */
   const warned = new Set<number>();
@@ -86,9 +86,10 @@ function setup(kit: Kit): Game {
   const jamWords = (what: string, cause: JamCause, need: Need): string =>
     cause === 'wrong' ? `that was a ${what}` : cause === 'sign' ? 'a low sign hit the trolley' : `you let the ${NAMES[need]} go by`;
 
-  /** The best score rises with the score, and is saved as it does. */
+  /** The best score and the best bonus rise with the run, and are saved as they do. */
   const count = (at: THREE.Vector3) => {
-    if (now !== 'run' || sim.score <= best) return;
+    if (sim.bonus > bestBonus) { bestBonus = sim.bonus; kit.store.set('bestBonus', bestBonus); }
+    if (sim.score <= best) return;
     if (!passedBest && best > 0) { overlay.rise('New best', at); play('best'); }
     passedBest = true;
     best = sim.score;
@@ -112,30 +113,29 @@ function setup(kit: Kit): Game {
       play('raised');
       if (now === 'run') overlay.rise(`Worth x${worth}`, deck, 'late');
     },
-    built(total, points) {
+    built(total, bonus) {
       trolley.finish();
       onDeck();
-      effects.built(deck, points);
+      effects.built(deck, bonus);
       hall.surge(1);
       play('built');
       jolt(0.12);
       lean(0.3);
       if (now !== 'run') return;
-      overlay.rise(`Bookcase +${points}`, deck);
-      overlay.rise(`Belt ${times(sim.speed)}`, UP_BELT);
+      overlay.rise('Bookcase +1', deck);
+      overlay.rise(`Bonus +${bonus}`, deck, 'late');
+      // Every bookcase is a level of its own, and the Belt counter moves with it.
+      overlay.rise(`Belt level ${total + 1}`, UP_BELT);
       count(deck);
-      if (total === 1 && !toldLate) {
-        toldLate = true;
-        if (sim.lateGrabs < 3) kit.hud.say('Grab later, in the orange, and every bookcase is worth more. A jam ends the streak.', 5);
-      }
+      notices.explainWorth();
     },
-    meatball(rider, points) {
+    meatball(rider, bonus) {
       const at = riders.at(rider);
       trolley.snatch();
       effects.meatball(at);
       play('meatball');
       if (now !== 'run') return;
-      overlay.rise(`Meatball +${points}`, onDeck());
+      overlay.rise(`Meatball, bonus +${bonus}`, onDeck(), 'late');
       count(deck);
     },
     dodged(rider, close) {
@@ -144,7 +144,7 @@ function setup(kit: Kit): Game {
       deck.set(laneX(rider.lane), 0.5, 0.3);
       effects.close(deck);
     },
-    whiff() { trolley.snatch(); play('whiff'); },
+    whiff() { trolley.miss(); play('whiff'); },
     jammed(rider, cause, need) {
       const at = riders.at(rider);
       riders.scatter(rider);
@@ -157,7 +157,7 @@ function setup(kit: Kit): Game {
       if (now !== 'run') return;
       if (worthShown > sim.worth) overlay.rise(`Worth back to x${sim.worth}`, onDeck(), 'bad');
       const left = MAX_JAMS - sim.jams;
-      if (left > 0) kit.hud.say(`Jammed: ${jamWords(named(rider), cause, need)}. ${left === 1 ? 'One more jam ends the run.' : 'Two more jams end the run.'}`, 2.6);
+      if (left > 0) notices.jam(`Jammed: ${jamWords(named(rider), cause, need)}. ${left === 1 ? 'One more jam ends the run.' : 'Two more jams end the run.'}`, cause);
     },
     restarted() { play('restart'); },
     failed() {
@@ -177,6 +177,7 @@ function setup(kit: Kit): Game {
         lives: MAX_JAMS - sim.jams,
         jams: sim.jams,
         bookcases: sim.built,
+        bonus: sim.bonus,
         meatballs: sim.meatballs,
         partsPlaced: sim.parts,
         step: sim.step,
@@ -186,6 +187,7 @@ function setup(kit: Kit): Game {
         topWorth: sim.topWorth,
         lateGrabs: sim.lateGrabs,
         best,
+        bestBonus,
       },
     };
   };
@@ -201,8 +203,8 @@ function setup(kit: Kit): Game {
       title: 'The belt is jammed',
       reason: cause === 'sign' ? 'A low sign hit the trolley.' : cause === 'wrong' ? `You grabbed a ${NAMES[kind]}, not a ${NAMES[need]}.` : `You let a ${NAMES[need]} go by.`,
       results: [
-        { label: 'Bookcases', value: String(sim.built) },
-        { label: 'Top worth', value: `x${sim.topWorth}` },
+        { label: 'Bonus', value: String(sim.bonus) },
+        { label: 'Best bonus', value: String(bestBonus) },
         { label: 'Late grabs', value: String(sim.lateGrabs) },
         { label: 'Meatballs', value: String(sim.meatballs) },
         { label: 'Belt speed', value: times(sim.speed) },
@@ -252,13 +254,13 @@ function setup(kit: Kit): Game {
   const readOuts = () => {
     kit.hud.objective(sim.phase === 'running' ? `Grab a ${NAMES[sim.need]}` : 'Belt jammed');
     if (worthShown !== sim.worth) {
-      // The meter's label says what filling it brings, so it is laid out again when that changes.
+      // The meter's label says what a bookcase pays now, so it is laid out again when that changes.
       worthShown = sim.worth;
       kit.hud.meter('late', '', null);
-      kit.hud.meter('late', sim.atMost ? 'Top worth' : `To worth x${sim.worth + 1}`, sim.streak);
+      kit.hud.meter('late', sim.atMost ? `Top worth x${sim.worth}` : `Worth x${sim.worth}`, sim.streak);
     } else kit.hud.meter('late', '', sim.streak);
     kit.hud.counter('speed', 'Belt', times(sim.speed));
-    kit.hud.counter('worth', 'Worth', `x${sim.worth}`);
+    kit.hud.counter('bonus', 'Bonus', String(sim.bonus));
     kit.hud.counter('best', 'Best', String(best));
     kit.hud.counter('score', 'Score', String(sim.score));
   };
@@ -275,12 +277,6 @@ function setup(kit: Kit): Game {
     sim.start(difficulty, firstRow);
   };
 
-  const hint = (device: InputState['device']) => {
-    kit.hud.say(device === 'touch' ? 'Drag on the left to change lane. Tap Grab as the part crosses the yellow line.'
-      : device === 'gamepad' ? 'Left stick changes lane. Press A as the part crosses the yellow line.'
-        : 'A and D change lane. Press Space or click as the part crosses the yellow line.', 5);
-  };
-
   const game: Game = {
     scene,
     camera: rig.camera,
@@ -288,7 +284,8 @@ function setup(kit: Kit): Game {
       begin('run', options.shift, runs === 0 ? FIRST_ROW : AGAIN_ROW);
       runs += 1;
       best = Math.max(best, Math.floor(Number(kit.store.get('best')) || 0));
-      hinted = runs > 2;
+      bestBonus = Math.max(bestBonus, Math.floor(Number(kit.store.get('bestBonus')) || 0));
+      notices.reset(runs <= 2);
       passedBest = false;
       worthShown = 0;
       shown = { score: 0, progress: 0, health: 1, stats: {} };
@@ -297,7 +294,6 @@ function setup(kit: Kit): Game {
       rig.update(0, false);
     },
     update(dt: number, input: InputState) {
-      if (!hinted) { hinted = true; hint(input.device); }
       const way = steer.step(dt, input);
       if (way !== 0) {
         if (sim.shift(way)) play('step'); else { trolley.bump(way); play('edge'); }
@@ -309,10 +305,7 @@ function setup(kit: Kit): Game {
       animate(dt);
 
       readOuts();
-      if (!toldSign) {
-        const sign = sim.riders.find((rider) => rider.kind === 'sign' && rider.z > -sim.speed * 3.2);
-        if (sign) { toldSign = true; kit.hud.say('Low sign ahead. Be out of its lane when it reaches the line.', 3.5); }
-      }
+      notices.update(dt, input.device, sim);
       follow();
       rig.update(dt, false);
       rig.camera.updateMatrixWorld();

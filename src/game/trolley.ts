@@ -10,7 +10,7 @@ import { box, merged } from './shapes';
 import { KEPT, Row, SLOTS } from './shelves';
 import type { Surfaces } from './surfaces';
 import { stripeTexture } from './textures';
-import { LATE_FROM, PLAN, TROLLEY_Z, laneX } from './tuning';
+import { LATE_FROM, PLAN, TROLLEY_Z, WHIFF_SECONDS, laneX } from './tuning';
 
 interface Piece { group: THREE.Group; from: THREE.Vector3; fromTurn: THREE.Quaternion; t: number }
 interface Case { root: THREE.Group; pieces: Piece[] }
@@ -30,6 +30,8 @@ export interface Trolley {
   finish(): void;
   /** The frame comes down, whether or not it takes anything. */
   snatch(): void;
+  /** It comes down on empty belt. */
+  miss(): void;
   jolt(): void;
   /** Pushed against the edge of the belt. */
   bump(way: number): void;
@@ -169,6 +171,8 @@ export function createTrolley(kit: Kit, scene: THREE.Scene, surfaces: Surfaces, 
 
   let clock = 0;
   let snatching = 0;
+  /** Seconds until the frame can grab again after a miss. */
+  let missed = 0;
   let shaken = 0;
   let bumped = 0;
   let lit = 0;
@@ -177,6 +181,8 @@ export function createTrolley(kit: Kit, scene: THREE.Scene, surfaces: Surfaces, 
   const hot = new THREE.Color(0xff4a00);
   const paintWarm = new THREE.Color(0xffdb00);
   const paintHot = new THREE.Color(0xff5a08);
+  const cold = new THREE.Color(0x8fc4ff);
+  const paintCold = new THREE.Color(0xdfeaf2);
   let lean = 0;
   let cheer = 0;
   let dismay = 0;
@@ -199,6 +205,7 @@ export function createTrolley(kit: Kit, scene: THREE.Scene, surfaces: Surfaces, 
       sent = 0;
       current = 0;
       snatching = 0;
+      missed = 0;
       shaken = 0;
       bumped = 0;
       lastLane = 1;
@@ -235,6 +242,7 @@ export function createTrolley(kit: Kit, scene: THREE.Scene, surfaces: Surfaces, 
       layOut();
     },
     snatch() { snatching = 1; },
+    miss() { snatching = 1; missed = WHIFF_SECONDS; },
     jolt() { shaken = 1; cheer = 0; },
     bump(way) { bumped = way; },
     update(dt, state) {
@@ -261,6 +269,14 @@ export function createTrolley(kit: Kit, scene: THREE.Scene, surfaces: Surfaces, 
       frameMaterial.emissive.copy(late ? hot : warm);
       frameMaterial.color.copy(late ? paintHot : paintWarm);
       frameMaterial.emissiveIntensity = late ? 2.6 : over ? 1.1 : 0.3 + state.heat * 0.35;
+      // Down on nothing: a short cold light, faint beside the orange, for as long as it cannot grab again.
+      if (missed > 0) {
+        const pulse = kit.reducedMotion ? 0.6 : missed / WHIFF_SECONDS;
+        frameMaterial.emissive.copy(warm).lerp(cold, Math.min(1, pulse * 1.6));
+        frameMaterial.color.copy(paintWarm).lerp(paintCold, pulse);
+        frameMaterial.emissiveIntensity = 0.3 + 0.6 * pulse;
+        missed = Math.max(0, missed - dt);
+      }
       // The frame swells in the orange as well as changing colour.
       frame.scale.setScalar(late ? 1.06 : 1);
       bandMaterial.opacity = over ? 0.26 : 0.14;

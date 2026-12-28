@@ -1,6 +1,6 @@
 // The rules of a run, with nothing drawn: rows of parts on the belt, what the
-// bookcase needs next, grabs, jams, the meatball, the low signs, what late grabs
-// are worth and the rising speed. The scene listens to its events.
+// bookcase needs next, grabs, jams, the meatball, the low signs, the score, the
+// bonus that late grabs raise, and the rising speed. The scene listens to its events.
 import {
   BELT_END, EARLY_COST, FAIL_SECONDS, GRAB_SECONDS, GRAB_Z, JAM_SECONDS, LANES, LATE_FROM, LATE_PER_STEP, MAX_JAMS, PLAN, SIGN_HIT,
   SPAWN_Z, WHIFF_SECONDS, gapFor, progressFor, reachFor, shiftFor, speedFor, type Need, type PartKind, type Shift,
@@ -23,10 +23,11 @@ export type Timing = 'late' | 'safe';
 
 export interface SimEvents {
   grabbed(rider: Rider, step: number, timing: Timing): void;
-  /** What the next bookcases are worth went up. */
+  /** What the next bookcases add to the bonus went up. */
   raised(worth: number): void;
-  built(total: number, points: number): void;
-  meatball(rider: Rider, points: number): void;
+  /** bonus: what it added to the bonus, on top of the one it scores. */
+  built(total: number, bonus: number): void;
+  meatball(rider: Rider, bonus: number): void;
   /** A low sign went by. close: the trolley left its lane at the last moment. */
   dodged(rider: Rider, close: boolean): void;
   whiff(): void;
@@ -43,14 +44,16 @@ export class Sim {
   phase: SimPhase = 'running';
   riders: Rider[] = [];
   lane = 1;
+  /** Bookcases finished. This is the score. */
   built = 0;
   meatballs = 0;
-  score = 0;
+  /** Kept apart from the score: what finished bookcases and meatballs have paid. */
+  bonus = 0;
   jams = 0;
   parts = 0;
   lateGrabs = 0;
   topWorth = 1;
-  /** Late grabs in hand. Every LATE_PER_STEP of them make a bookcase worth one more. */
+  /** Late grabs in hand. Every LATE_PER_STEP of them make a bookcase pay one more. */
   heat = 0;
   /** Which part of PLAN the bookcase on the trolley needs next. */
   step = 0;
@@ -80,11 +83,12 @@ export class Sim {
 
   constructor(private readonly events: SimEvents) {}
 
+  get score(): number { return this.built; }
   get need(): Need { return PLAN[this.step]; }
   get speed(): number { return speedFor(this.shiftRules, this.built); }
   get reach(): number { return reachFor(this.shiftRules, this.speed); }
   private get mostHeat(): number { return (this.shiftRules.mostWorth - this.shiftRules.worth) * LATE_PER_STEP; }
-  /** What the next bookcase pays. */
+  /** What the next bookcase or meatball adds to the bonus. */
   get worth(): number { return this.shiftRules.worth + Math.floor(this.heat / LATE_PER_STEP); }
   /** 0 to 1: how near the next step up in worth is. Full at the most. */
   get streak(): number { return this.atMost ? 1 : (this.heat % LATE_PER_STEP) / LATE_PER_STEP; }
@@ -103,7 +107,7 @@ export class Sim {
     this.lane = 1;
     this.built = 0;
     this.meatballs = 0;
-    this.score = 0;
+    this.bonus = 0;
     this.jams = 0;
     this.parts = 0;
     this.lateGrabs = 0;
@@ -155,7 +159,7 @@ export class Sim {
     if (rider.kind === 'meatball') {
       this.remove(rider);
       this.meatballs += 1;
-      this.score += this.worth;
+      this.bonus += this.worth;
       this.events.meatball(rider, this.worth);
     } else if (rider.kind === this.need) {
       this.remove(rider);
@@ -171,7 +175,7 @@ export class Sim {
       if (this.step >= PLAN.length) {
         this.step = 0;
         this.built += 1;
-        this.score += this.worth;
+        this.bonus += this.worth;
         this.events.built(this.built, this.worth);
       }
     } else if (rider.kind !== 'sign') {
@@ -279,7 +283,10 @@ export class Sim {
     if (doors) wrong.push('door');
     // A door is made to be taken for a side panel, so it turns up most when a side panel is due.
     if (doors && need === 'side') wrong.push('door', 'door');
-    const others = wrong.filter((kind) => kind !== need);
+    // Nor the part that comes after: with this row's part taken it would be the right one to grab, and the
+    // rows already on the belt would then be a part behind the bookcase.
+    const next = PLAN[(this.planStep + 1) % PLAN.length];
+    const others = wrong.filter((kind) => kind !== need && kind !== next);
     const pick = (): PartKind => others[roll(others.length)];
     const rest = level > 0 && !this.restedLast && Math.random() < Math.min(0.24, 0.08 + level * 0.02);
     this.restedLast = rest;

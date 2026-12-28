@@ -12,17 +12,20 @@ Step the trolley to the right lane and grab the part as it crosses the yellow li
 shelves, the back panel. A wrong part, or the needed one let by, jams the belt. Three jams end the run.
 
 - **Risk for reward.** The end of the grab window is painted in orange bars. A part left until then and
-  grabbed there is a late grab. Three late grabs make every bookcase worth one more, up to x5; any
-  other grab wears a quarter of one off, and a jam takes it all. Wait too long and the part goes by,
+  grabbed there is a late grab. Three late grabs raise Worth by one, up to x5; any other correct
+  grab wears a quarter of a late grab off, and a jam takes it all. Worth is what each finished bookcase, and
+  each meatball, adds to Bonus. Wait too long and the part goes by,
   which is a jam.
 - **Two hazards that behave differently.** A wrong part punishes grabbing, so it can be left alone. A
   low sign punishes standing still: it hangs in the lane just used, or the next one, halfway between
   two rows, and jams the belt if the trolley is under it at the line. It cuts short a late grab.
-- Score is what each bookcase was worth when it was finished, and a meatball pays the same.
+- **Score is bookcases built**, one each on every difficulty. Bonus is a separate total and never touches it.
+- A row never carries the part that comes after its own as a wrong one. With the row's part taken that would
+  be the right one to grab, and the rows already on the belt would be a part behind.
 - Each finished bookcase is one step up in belt speed: 5.6 at the start, plus 0.58 x n^0.85 after n
   bookcases. Steps shrink slowly and there is no ceiling. Rows come faster with every step, and the
   grab window gets shorter in time.
-- The best score is saved with `kit.store` as it is beaten, so quitting a run does not lose it.
+- The best score and the best bonus are saved with `kit.store` as they are beaten, so quitting a run does not lose them.
 
 | Difficulty | First speed | Step | Grab window | Low signs from | Worth |
 | --- | --- | --- | --- | --- | --- |
@@ -30,8 +33,8 @@ shelves, the back panel. A wrong part, or the needed one let by, jams the belt. 
 | Rush | 8.4 | 0.7 | 5% narrower | 1 bookcase | x2 to x6 |
 | Easy | 4.6 | 0.5 | 25% wider | 3 bookcases | x1 to x3 |
 
-One best score covers all three, to match the one the kit keeps for its end screen. That is why Rush
-starts at x2 and Easy stops at x3.
+One best score covers all three, to match the one the kit keeps for its end screen: a bookcase counts one on
+each. Worth, and so Bonus, does differ: Rush starts at x2 and Easy stops at x3.
 
 - The look is a returns hall at night: dim blue surroundings under warm lamps, and saturated colour only on
   what matters (the yellow line and frame, the signs, the parts).
@@ -55,6 +58,7 @@ starts at x2 and Easy stops at x3.
 | `effects.ts`, `air.ts`, `sparks.ts`, `flash.ts` | What each event throws up; smoke, glow, dust and light shafts |
 | `pipeline.ts` | How a frame is drawn: bloom, tone mapping, grade |
 | `overlay.ts` | The parts card and rising words on the HUD canvas |
+| `notices.ts` | Which notice has the kit's one line: controls, low sign, worth or jam |
 | `audio.ts` | Beds, music and effects |
 
 ## Colors
@@ -71,6 +75,7 @@ starts at x2 and Easy stops at x3.
 | Used jam lamp | `#c4281b` | `overlay.ts` |
 | Late window, late grab, frame over a late part | `#ff7a1a` bars, `#ff5a08` frame, `#ffa04d` words | `trolley.ts`, `overlay.ts` |
 | Loss words | `#ff9d90` | `overlay.ts` |
+| Frame after a grab on nothing | `#dfeaf2`, lit `#8fc4ff` | `trolley.ts` |
 | Low sign | `#ffdb00` plate, `#c4281b` rim, `#1b1d20` lettering | `textures.ts` |
 | Haze and background | `#22384e` | `warehouse.ts` |
 | Lamplight over the aisles | `#ffcf96` pools, warm white bulbs | `warehouse.ts`, `air.ts` |
@@ -162,9 +167,9 @@ manner of an instruction booklet, 1.8px at rest and 2.4px for the next part.
 
 - **Parts card**: six parts in build order (done, next, later) and three jam lamps. The yellow cell opens on the
   next part and the part just placed swells once.
-- **Rising word**: a late grab, a rise in worth, a bookcase, a meatball, a new best or a loss. It stands
-  over the trolley, never over the grab line; a newer word pushes an older one up. A new belt speed is
-  called out far up the belt.
+- **Rising word**: a late grab, a rise in worth, a bookcase, a bonus (orange), a meatball, a new best or a loss.
+  It stands over the trolley, never over the grab line; a newer word pushes an older one up. Each bookcase
+  calls out the next belt level, counted from 1, far up the belt.
 - **Late strip**: the orange end of the reach band.
 - **Lane light**: a pale strip up the lane the trolley stands in, brighter for a moment after a step.
 - **Low sign**: a hanging plate with a red patch painted on the belt under it. It lifts once past the line.
@@ -173,16 +178,20 @@ manner of an instruction booklet, 1.8px at rest and 2.4px for the next part.
 - **Finished row**: up to eight bookcases down the right side. Each fills with books as it lands.
 - **Traffic**: a forklift in the left aisle and a co-worker who walks the racks. Neither touches play.
 - **Flash**: one lamp and a ring on the belt for every grab, bookcase, near miss and jam.
-- **Grab frame**: follows the lane, brightens when any part is in reach, drops on a grab.
+- **Grab frame**: follows the lane, brightens when any part is in reach, drops on a grab. A grab on nothing turns it
+  pale and cold for the 0.3 s it cannot grab again.
 - **Reach band**: shows how early or late a grab may be, and widens with speed.
-- **Kit read-outs**: the objective names the next part; a meter fills towards the next rise in worth;
-  counters show belt speed, worth, best and score, the last two side by side. Notices explain the
-  controls, late grabs and low signs once each, and every jam.
+- **Kit read-outs**: the objective names the next part; a meter is labelled with Worth now and fills
+  towards its next rise; counters show belt speed to two decimals, bonus, best and score, the last two side by side.
+- **Notices**: one line, shared. A jam speaks at once. The first low sign holds the line until it has passed, and
+  is pointed out again if a jam cleared it away first. The word on worth waits for a free line and comes again if it was cut
+  off within 3 s. The controls change to those of the device picked up while they are showing.
 
 ## Motion
 
 With Reduce motion on there is no camera shake, no lean-in, no blinking or flaring lamps, no flashing signs,
-no opening or swelling on the card and no pulsing outline. There are fewer chips and less smoke, the jams are
+no opening or swelling on the card and no pulsing outline. Rising words stay where they come up and only fade, and
+the pale frame after a missed grab holds one level instead of fading. There are fewer chips and less smoke, the jams are
 calmer and the dust barely drifts. The belt and signs still move, because they are the game.
 
 ## Sound
@@ -208,6 +217,35 @@ Everything is made from oscillators and noise and meets in one compressor before
 
 ## Validation
 
+### Revision checks
+
+Run on the final source of this revision, old build against new, in headless Chromium with software rendering on a
+clock the test steps. The export was tried with each device's own events. The other rows used a test build of the same
+source with the rules exposed, played by a script.
+
+| Check | Before | Now |
+| --- | --- | --- |
+| `npx tsc --noEmit`, `npm run build` | | No errors; source check clean on 26 files; build succeeds |
+| Rush, first bookcase, no late grab, no meatball | Score 2, best 2 | Score 1, best 1, bonus 2 |
+| Post targets at 390x844, scale 2, high (buffer 780x1688) | 1560x3376 each | 780x1688 each; also equal to the buffer at a ratio of 1.37 and after turning the view |
+| 300 seeded runs on each difficulty, a player who takes any part the objective names | All 900 grabbed a part the row was not planned around, and jammed after it | None did |
+| Belt counter after bookcases 1 to 6, Normal | 1.1, 1.2, 1.3, 1.3, 1.4, 1.5 | 1.10, 1.19, 1.26, 1.34, 1.41, 1.47; callouts Belt level 2 to 7 |
+| Reduced motion at 844x390, "Bookcase +1" over 66 frames | Rose 46 pixels a second | Did not move; with motion on it rose 54 pixels |
+| Controller stick moved during the first hint | Keyboard words stayed | Controller words on the same frame, and back on a key |
+| Rush, first bookcase done while the first low sign nears | Warning replaced after 1.95 s | Held 3.15 s until the sign passed, then the word on worth |
+| Grab on nothing | Light stayed at 0.30 | Pale pulse from 0.83 back to 0.30 in 0.3 s; steady 0.66 with reduced motion |
+| Export by keys, mouse, touch and controller, mashing grab | | Out in 11.3 to 13.8 s with three jams and score 0. Play again starts clean. No page errors, no outside request |
+| Pictures looked at | | Play and the longest notice at 390x844 and 844x390, play and a missed grab at 1280x720, the end at both phone views. No overlap, nothing cut off |
+| Design probe | 14 of 16 | 14 of 16, the same two (see Limitations) |
+
+The last source change shortened the meter's label at top worth, which wrapped at 844x390. After it the typecheck, the
+build, the export run by touch and the notice picture at 844x390 were done again. The rest ran one build earlier.
+
+Contrast, frame cost and sound were not measured again: this revision changes none of the scene but the frame's colour
+after a missed grab. The figures below are from the round before.
+
+### Checks from the round before
+
 Run on the stage 3 source with headless Chromium and software rendering, on a clock the test steps. "Export"
 means the committed `dist/`, unchanged. "Test build" means the same source with the rules object exposed.
 
@@ -228,22 +266,25 @@ The last source change turned the light shafts and one light off on low quality 
 filtering. After it the typecheck, the build, the export run by keys, the cost measurement and the pictures at
 844x390 and on low quality were run again. The rest ran on earlier builds of this stage, a few small fixes back.
 
-`npm install`, `npm run dev` to preview and `npm run build` to rebuild are described in `README.md`. The rules
-and their numbers did not change in this stage; the run lengths below were simulated in stage 2.
+`npm install`, `npm run dev` to preview and `npm run build` to rebuild are described in `README.md`.
 
 ### How long a run lasts
 
 These come from simulated players, not people: each has a reaction time, a timing error, a rate of
-misreading a row and of not noticing a sign, chosen by hand. 150 runs each, on Normal.
+misreading a row and of not noticing a sign, chosen by hand. 150 runs each, on Normal, with the rules of this revision.
+Each cell is the lowest tenth / middle / best tenth.
 
-| Player | Seconds: lowest tenth / middle / best tenth | Score |
-| --- | --- | --- |
-| New (450 ms to react, 85 ms timing error, misreads 8%) | 21 / 32 / 44 | 1 / 3 / 5 |
-| Casual | 37 / 57 / 84 | 3 / 7 / 17 |
-| Good, never grabs late (170 ms, 32 ms, 0.6%) | 127 / 183 / 238 | 19 / 32 / 50 |
-| Good, three grabs in ten late | 86 / 142 / 199 | 13 / 31 / 58 |
-| Good, every grab late until two jams | 69 / 135 / 186 | 16 / 37 / 57 |
-| Expert | 144 / 246 / 343 | 46 / 85 / 132 |
+| Player | Seconds | Score | Bonus |
+| --- | --- | --- | --- |
+| New (450 ms to react, 85 ms timing error, misreads 8%) | 23 / 34 / 45 | 1 / 3 / 5 | 1 / 3 / 5 |
+| Casual (320 ms, 55 ms, 3%) | 44 / 74 / 95 | 4 / 9 / 12 | 5 / 10 / 17 |
+| Good, never aims late (170 ms, 32 ms, 0.6%) | 141 / 220 / 277 | 22 / 38 / 53 | 24 / 60 / 104 |
+| Good, three grabs in ten late | 66 / 108 / 159 | 7 / 15 / 25 | 10 / 34 / 75 |
+| Good, every grab late | 43 / 66 / 96 | 4 / 8 / 12 | 11 / 27 / 50 |
+| Expert, half late (130 ms, 20 ms, 0.2%) | 120 / 173 / 215 | 17 / 27 / 37 | 50 / 102 / 145 |
+
+Late grabs pay about twice as much Bonus for each bookcase and end runs sooner. Players who aim late without the
+timing for it do better on neither.
 
 ### Better Interface review
 
@@ -263,6 +304,14 @@ misreading a row and of not noticing a sign, chosen by hand. 150 runs each, on N
 | Medium | Materials shared with instanced meshes had their shader looked up again at every draw | `surfaces.ts` `many` |
 | Medium | Cartons of no height left black holes in the racks | `racks.ts` `buildRacks` |
 | Medium | A meatball or low sign was first made ready in the middle of a run | `riders.ts` `warm` |
+| High | Score counted worth and meatballs, not bookcases | `sim.ts` `score` and `bonus` |
+| High | Post targets took the pixel ratio twice | `pipeline.ts` `render` |
+| Medium | A row could hold the next part too, and taking it forced a jam | `sim.ts` `row` |
+| Medium | Words over play rose with Reduce motion on | `overlay.ts` `words` |
+| Medium | Notices cut each other off, and the controls did not follow the device | `notices.ts` |
+| Medium | The word on worth left out what lowers it | `notices.ts` `update` |
+| Medium | A missed grab gave no light | `trolley.ts` `miss` |
+| Medium | Two speed steps could read the same | `index.ts` `times` |
 
 ### Limitations
 

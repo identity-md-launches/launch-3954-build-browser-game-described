@@ -15,7 +15,8 @@ const FACE = 'system-ui, -apple-system, Segoe UI, sans-serif';
 
 /** good: something gained. late: gained from the orange. bad: something lost. */
 export type Mood = 'good' | 'late' | 'bad';
-interface Rising { text: string; at: THREE.Vector3; age: number; mood: Mood; life: number }
+/** pushed: how far a newer word has moved it up. */
+interface Rising { text: string; at: THREE.Vector3; age: number; mood: Mood; life: number; pushed: number }
 const MOODS: Record<Mood, string> = { good: '#ffdb00', late: '#ffa04d', bad: '#ff9d90' };
 const WORD_ROW = 31;
 /** stacked: the lamps stand under the parts instead of beside them. */
@@ -32,7 +33,7 @@ export class Overlay {
 
   constructor(private readonly kit: Kit) {}
 
-  rise(text: string, at: THREE.Vector3, mood: Mood = 'good', life = 1.1): void { this.rising.push({ text, at: at.clone(), age: 0, mood, life }); }
+  rise(text: string, at: THREE.Vector3, mood: Mood = 'good', life = 1.1): void { this.rising.push({ text, at: at.clone(), age: 0, mood, life, pushed: 0 }); }
 
   clear(canvas: HTMLCanvasElement): void {
     this.rising = [];
@@ -182,8 +183,12 @@ export class Overlay {
       // A short view keeps the card in the corner, and the words beside it.
       const beside = x - half > card.x + card.w || x + half < card.x;
       const top = (beside ? free.top : Math.max(free.top, card.y + card.h)) + 22;
-      let y = Math.max(top, Math.min(free.bottom - 20, (0.5 - this.spot.y * 0.5) * height - one.age * 46));
+      // With less motion a word stays where it came up, and only fades.
+      const climb = this.kit.reducedMotion ? 0 : one.age * 46;
+      const own = Math.max(top, Math.min(free.bottom - 20, (0.5 - this.spot.y * 0.5) * height - climb) - one.pushed);
+      let y = own;
       for (const other of placed) if (x - half < other.right && x + half > other.left && Math.abs(y - other.y) < WORD_ROW) y = other.y - WORD_ROW;
+      one.pushed += own - y;
       if (y < top - 0.5) continue;
       placed.push({ left: x - half, right: x + half, y });
       ctx.globalAlpha = Math.max(0, Math.min(1, (one.life - one.age) * 3));

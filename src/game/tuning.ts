@@ -1,5 +1,5 @@
 // The numbers of the game in one place: the belt, how a run speeds up, what each
-// difficulty changes, what a late grab is worth, and the order a bookcase is built in. World units are roughly half a metre.
+// difficulty changes, what a late grab pays, and the order a bookcase is built in. World units are roughly half a metre.
 
 /** What rides the belt. The first three build a bookcase, the rest never do. */
 export type PartKind = 'side' | 'shelf' | 'back' | 'box' | 'door';
@@ -45,7 +45,7 @@ export interface Shift {
   doorsFrom: number;
   /** Added to the chance of a second wrong part in a row. */
   crowd: number;
-  /** What a bookcase is worth with no streak, and at the most. */
+  /** What a bookcase adds to the bonus with no streak, and at the most. */
   worth: number;
   mostWorth: number;
 }
@@ -61,7 +61,7 @@ export const DIFFICULTY = {
 };
 export const shiftFor = (id: string | undefined): Shift => (id === 'rush' ? RUSH : id === 'trainee' ? TRAINEE : DAY);
 
-/** Late grabs it takes to make the next bookcases worth one more, and how much of one any other grab wears off. */
+/** Late grabs it takes to make the next bookcases pay one more, and how much of one any other grab wears off. */
 export const LATE_PER_STEP = 3;
 export const EARLY_COST = 0.25;
 /** The late part of the grab window: from this share of the reach past the line, to its end. */
